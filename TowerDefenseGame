@@ -1,0 +1,3540 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Tower Defense Ultimate - Enhanced Edition</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <style>
+        body { 
+            margin: 0; 
+            padding: 0; 
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Roboto', sans-serif;
+            overflow-x: hidden;
+            background: linear-gradient(to bottom, #0f0f1e, #1a1a2e);
+        }
+        #root { width: 100%; min-height: 100vh; }
+        .tooltip {
+            position: absolute;
+            background: rgba(0, 0, 0, 0.95);
+            color: white;
+            padding: 8px 12px;
+            border-radius: 6px;
+            font-size: 12px;
+            pointer-events: none;
+            z-index: 1000;
+            max-width: 250px;
+            border: 1px solid #ffd700;
+        }
+        .guidebook-search {
+            background: rgba(26, 26, 46, 0.98);
+            border: 2px solid #ffd700;
+        }
+        .stat-card {
+            background: linear-gradient(135deg, rgba(74, 144, 226, 0.2), rgba(142, 68, 173, 0.2));
+            border: 1px solid rgba(255, 215, 0, 0.3);
+        }
+        .grid-cell {
+            transition: all 0.1s ease;
+        }
+        .grid-cell.valid {
+            background: rgba(0, 255, 0, 0.1);
+        }
+        .grid-cell.invalid {
+            background: rgba(255, 0, 0, 0.1);
+        }
+        @keyframes pulse-glow {
+            0%, 100% { box-shadow: 0 0 10px rgba(255, 215, 0, 0.5); }
+            50% { box-shadow: 0 0 20px rgba(255, 215, 0, 0.8); }
+        }
+        .pulse-gold {
+            animation: pulse-glow 2s infinite;
+        }
+        .event-notification {
+            animation: slideIn 0.5s ease-out;
+        }
+        @keyframes slideIn {
+            from { transform: translateX(100%); opacity: 0; }
+            to { transform: translateX(0); opacity: 1; }
+        }
+    </style>
+</head>
+<body>
+    <div id="root"></div>
+    <script type="text/babel">
+const { useState, useEffect, useRef, useCallback, useMemo } = React;
+
+// ============================================================================
+// GAME CONSTANTS AND CONFIGURATION
+// ============================================================================
+
+const GAME_CONFIG = {
+    gridSize: 50,
+    baseViewSize: 14, // Grid cells visible (will zoom out with expansions)
+    maxViewSize: 28, // Maximum zoom out
+    fps: 60,
+    autoSaveInterval: 180000, // 3 minutes
+    
+    difficulties: {
+        EASY: {
+            name: 'Easy',
+            enemyHealthMult: 0.7,
+            enemyDamageMult: 0.7,
+            enemySpeedMult: 0.9,
+            goldMult: 1.5,
+            startingGold: 400
+        },
+        MEDIUM: {
+            name: 'Medium',
+            enemyHealthMult: 1,
+            enemyDamageMult: 1,
+            enemySpeedMult: 1,
+            goldMult: 1.2,
+            startingGold: 300
+        },
+        HARD: {
+            name: 'Hard',
+            enemyHealthMult: 1.5,
+            enemyDamageMult: 1.4,
+            enemySpeedMult: 1.2,
+            goldMult: 1,
+            startingGold: 200
+        },
+        GOD: {
+            name: 'God Mode',
+            enemyHealthMult: 3,
+            enemyDamageMult: 2.5,
+            enemySpeedMult: 1.5,
+            goldMult: 0.8,
+            startingGold: 150
+        }
+    },
+    
+    centralTower: {
+        size: 50,
+        baseHealth: 200,
+        baseDamage: 15,
+        baseFireRate: 400,
+        baseRange: 4, // Grid cells
+        basePlayRadius: 6, // Grid cells from center
+        radiusUpgradeCost: 250,
+        radiusUpgradeIncrement: 2, // Grid cells
+        maxRadiusUpgrades: 10,
+        maxDamageUpgrades: 999,
+        maxFireRateUpgrades: 999,
+        maxRangeUpgrades: 999
+    },
+    
+    towerTypes: {
+        CANNON: {
+            name: 'Cannon Tower',
+            color: '#4a90e2',
+            baseCost: 150,
+            costIncrease: 25,
+            baseDamage: 12,
+            baseFireRate: 500,
+            baseRange: 3,
+            projectileSpeed: 8,
+            projectileColor: '#ffff00',
+            size: 35,
+            description: 'Balanced damage and fire rate. Good all-around tower.',
+            maxUpgrades: { damage: 15, fireRate: 15, range: 10, health: 10 }
+        },
+        SNIPER: {
+            name: 'Sniper Tower',
+            color: '#9b59b6',
+            baseCost: 200,
+            costIncrease: 35,
+            baseDamage: 40,
+            baseFireRate: 1500,
+            baseRange: 5,
+            projectileSpeed: 15,
+            projectileColor: '#00ffff',
+            size: 32,
+            description: 'High damage, slow fire rate. Long range precision.',
+            maxUpgrades: { damage: 20, fireRate: 10, range: 15, health: 8 }
+        },
+        RAPID: {
+            name: 'Rapid Fire',
+            color: '#e74c3c',
+            baseCost: 180,
+            costIncrease: 30,
+            baseDamage: 5,
+            baseFireRate: 150,
+            baseRange: 2.5,
+            projectileSpeed: 10,
+            projectileColor: '#ff6b6b',
+            size: 30,
+            description: 'Extremely fast fire rate. Great for swarms.',
+            maxUpgrades: { damage: 12, fireRate: 20, range: 8, health: 8 }
+        },
+        LASER: {
+            name: 'Laser Tower',
+            color: '#00ff88',
+            baseCost: 250,
+            costIncrease: 40,
+            baseDamage: 20,
+            baseFireRate: 100,
+            baseRange: 3.5,
+            projectileSpeed: 20,
+            projectileColor: '#00ff88',
+            size: 33,
+            description: 'Piercing beams that hit multiple enemies.',
+            piercing: true,
+            maxUpgrades: { damage: 18, fireRate: 15, range: 12, health: 10 }
+        },
+        SHIELD: {
+            name: 'Shield Tower',
+            color: '#3498db',
+            baseCost: 220,
+            costIncrease: 38,
+            baseDamage: 0,
+            baseFireRate: 0,
+            baseRange: 3,
+            projectileSpeed: 0,
+            projectileColor: '',
+            size: 38,
+            description: 'Reduces damage to nearby towers by 50%.',
+            isShield: true,
+            shieldStrength: 0.5,
+            maxUpgrades: { damage: 0, fireRate: 0, range: 12, health: 12 }
+        },
+        SLOW: {
+            name: 'Slow Tower',
+            color: '#1abc9c',
+            baseCost: 190,
+            costIncrease: 32,
+            baseDamage: 3,
+            baseFireRate: 300,
+            baseRange: 3.2,
+            projectileSpeed: 7,
+            projectileColor: '#00ccff',
+            size: 34,
+            description: 'Slows enemies by 50% for 2 seconds.',
+            slowEffect: 0.5,
+            slowDuration: 2000,
+            maxUpgrades: { damage: 10, fireRate: 15, range: 10, health: 10 }
+        },
+        SUPPORT: {
+            name: 'Support Tower',
+            color: '#f39c12',
+            baseCost: 240,
+            costIncrease: 45,
+            baseDamage: 0,
+            baseFireRate: 0,
+            baseRange: 3,
+            projectileSpeed: 0,
+            projectileColor: '',
+            size: 36,
+            description: 'Buffs nearby towers with +50% damage.',
+            isSupport: true,
+            buffMultiplier: 1.5,
+            maxUpgrades: { damage: 0, fireRate: 0, range: 15, health: 12 }
+        },
+        ARTILLERY: {
+            name: 'Artillery',
+            color: '#8e44ad',
+            baseCost: 280,
+            costIncrease: 50,
+            baseDamage: 30,
+            baseFireRate: 1200,
+            baseRange: 4,
+            projectileSpeed: 6,
+            projectileColor: '#ff9900',
+            size: 40,
+            description: 'Explosive area damage with splash radius.',
+            explosive: true,
+            explosionRadius: 1.5,
+            maxUpgrades: { damage: 18, fireRate: 12, range: 12, health: 10 }
+        },
+        GOLD_MINE: {
+            name: 'Gold Mine',
+            color: '#ffd700',
+            baseCost: 500,
+            costIncrease: 100,
+            baseDamage: 0,
+            baseFireRate: 0,
+            baseRange: 0,
+            projectileSpeed: 0,
+            projectileColor: '',
+            size: 42,
+            description: 'Generates 8 gold per second. Expensive but profitable.',
+            isGoldMine: true,
+            goldPerSecond: 8,
+            maxUpgrades: { damage: 0, fireRate: 0, range: 0, health: 15 }
+        },
+        FORTRESS: {
+            name: 'Fortress',
+            color: '#34495e',
+            baseCost: 350,
+            costIncrease: 60,
+            baseDamage: 25,
+            baseFireRate: 800,
+            baseRange: 3,
+            projectileSpeed: 9,
+            projectileColor: '#7f8c8d',
+            size: 45,
+            description: 'High HP tank tower. Extremely durable.',
+            maxUpgrades: { damage: 15, fireRate: 12, range: 10, health: 25 }
+        }
+    },
+    
+    enemy: {
+        baseHealth: 35,
+        baseSpeed: 1.5,
+        baseReward: 12,
+        goldScaling: 0.95 // Each wave gives 95% of previous gold reward
+    },
+    
+    wave: {
+        baseEnemyCount: 6,
+        countIncrement: 4,
+        difficultyMultiplier: 1.18,
+        breakDuration: 6000
+    },
+    
+    economy: {
+        upgradeBaseCost: 60,
+        sellMultiplier: 0.6 // Get 60% of total investment back
+    },
+    
+    abilities: {
+        freeze: { cooldown: 18000, duration: 3500, cost: 120 },
+        nuke: { cooldown: 35000, damage: 250, cost: 220 },
+        shield: { cooldown: 22000, duration: 6000, cost: 170 },
+        rage: { cooldown: 28000, duration: 5000, multiplier: 3, cost: 190 },
+        repair: { cooldown: 15000, healAmount: 50, cost: 100 }
+    },
+    
+    randomEvents: {
+        minWave: 15, // Start random events after wave 15
+        chance: 0.15, // 15% chance per wave
+        types: {
+            BOSS_RUSH: { name: 'Boss Rush!', color: '#ff0000' },
+            GOLD_RAIN: { name: 'Gold Rain!', color: '#ffd700' },
+            SPEED_BONUS: { name: 'Speed Boost!', color: '#00ff00' },
+            DOUBLE_ENEMIES: { name: 'Double Trouble!', color: '#ff6600' },
+            MEGA_BOSS: { name: 'MEGA BOSS!', color: '#8b0000' },
+            TREASURE_WAVE: { name: 'Treasure Wave!', color: '#ffaa00' }
+        }
+    }
+};
+
+const ENEMY_TYPES = {
+    BASIC: { 
+        name: 'Basic', 
+        color: '#ff4444', 
+        health: 1, 
+        speed: 1, 
+        damage: 8, 
+        reward: 1, 
+        size: 1,
+        description: 'Standard enemy unit with balanced stats.'
+    },
+    FAST: { 
+        name: 'Fast', 
+        color: '#ffaa00', 
+        health: 0.7, 
+        speed: 2.4, 
+        damage: 6, 
+        reward: 1.4, 
+        size: 0.8,
+        description: 'Quick and nimble, hard to hit.',
+        ability: 'Moves 2.4x faster than basic enemies.'
+    },
+    TANK: { 
+        name: 'Tank', 
+        color: '#4444ff', 
+        health: 3.5, 
+        speed: 0.6, 
+        damage: 15, 
+        reward: 2.2, 
+        size: 1.5,
+        description: 'Heavily armored with high HP.',
+        ability: '3.5x health, slow but devastating.'
+    },
+    HEALER: { 
+        name: 'Healer', 
+        color: '#44ff44', 
+        health: 1.3, 
+        speed: 0.9, 
+        damage: 5, 
+        reward: 2, 
+        size: 1.1, 
+        special: 'heal',
+        description: 'Regenerates health over time.',
+        ability: 'Heals 2% HP every 2 seconds.'
+    },
+    SPLITTER: { 
+        name: 'Splitter', 
+        color: '#ff00ff', 
+        health: 1.6, 
+        speed: 1.2, 
+        damage: 10, 
+        reward: 2.8, 
+        size: 1.2, 
+        special: 'split',
+        description: 'Splits into two fast enemies at 50% HP.',
+        ability: 'Divides into 2 Fast enemies when damaged.'
+    },
+    BOSS: { 
+        name: 'Boss', 
+        color: '#880000', 
+        health: 10, 
+        speed: 0.5, 
+        damage: 35, 
+        reward: 6, 
+        size: 2.8, 
+        special: 'boss',
+        description: 'Massive boss with extreme health and damage.',
+        ability: '10x health, deals massive damage.'
+    },
+    FLYING: { 
+        name: 'Flying', 
+        color: '#00ddff', 
+        health: 0.9, 
+        speed: 2, 
+        damage: 7, 
+        reward: 1.7, 
+        size: 0.9, 
+        special: 'flying',
+        description: 'Flies over terrain, faster movement.',
+        ability: 'Airborne unit with increased speed.'
+    },
+    SHIELDED: { 
+        name: 'Shielded', 
+        color: '#aaaaaa', 
+        health: 2.5, 
+        speed: 0.8, 
+        damage: 12, 
+        reward: 2.5, 
+        size: 1.3, 
+        special: 'shield',
+        description: 'Protected by a shield that absorbs 50% of max HP.',
+        ability: 'Shield absorbs 50% max HP damage.'
+    },
+    REGEN: { 
+        name: 'Regenerator', 
+        color: '#00ff88', 
+        health: 2, 
+        speed: 1, 
+        damage: 11, 
+        reward: 2.3, 
+        size: 1.2, 
+        special: 'regen',
+        description: 'Constantly regenerates health.',
+        ability: 'Regenerates 0.5% HP per frame.'
+    },
+    SWIFT: { 
+        name: 'Swift', 
+        color: '#ff77ff', 
+        health: 0.6, 
+        speed: 3, 
+        damage: 5, 
+        reward: 1.5, 
+        size: 0.7,
+        description: 'Extremely fast glass cannon.',
+        ability: 'Fastest enemy, triple base speed.'
+    },
+    ARMORED: { 
+        name: 'Armored', 
+        color: '#666666', 
+        health: 4, 
+        speed: 0.7, 
+        damage: 18, 
+        reward: 2.8, 
+        size: 1.4, 
+        special: 'armor',
+        description: 'Heavy armor reduces incoming damage by 30%.',
+        ability: 'Takes 30% less damage from all sources.'
+    },
+    GHOST: { 
+        name: 'Ghost', 
+        color: '#ccccff', 
+        health: 1.2, 
+        speed: 1.5, 
+        damage: 9, 
+        reward: 2.4, 
+        size: 1, 
+        special: 'ghost',
+        description: 'Phases through attacks, 30% dodge chance.',
+        ability: '30% chance to dodge any attack.'
+    },
+    BERSERKER: {
+        name: 'Berserker',
+        color: '#ff3333',
+        health: 1.5,
+        speed: 1.3,
+        damage: 20,
+        reward: 2.6,
+        size: 1.3,
+        special: 'berserker',
+        description: 'Gains speed and damage as health decreases.',
+        ability: 'Becomes faster and stronger when injured.'
+    },
+    NECROMANCER: {
+        name: 'Necromancer',
+        color: '#663399',
+        health: 1.8,
+        speed: 0.8,
+        damage: 8,
+        reward: 3.5,
+        size: 1.2,
+        special: 'necromancer',
+        description: 'Summons basic enemies when damaged.',
+        ability: 'Spawns 2 Basic enemies at 50% HP.'
+    },
+    TITAN: {
+        name: 'Titan',
+        color: '#2c3e50',
+        health: 8,
+        speed: 0.4,
+        damage: 30,
+        reward: 5,
+        size: 2.5,
+        special: 'titan',
+        description: 'Massive titan with area damage on death.',
+        ability: 'Explodes on death, damaging towers.'
+    }
+};
+
+const POWERUP_TYPES = {
+    HEALTH: { 
+        name: 'Health Pack', 
+        color: '#ff6b6b', 
+        effect: 'health', 
+        value: 30, 
+        duration: 0, 
+        icon: '+',
+        description: 'Heals all towers by 30 HP.'
+    },
+    GOLD: { 
+        name: 'Gold Bonus', 
+        color: '#ffd700', 
+        effect: 'gold', 
+        value: 80, 
+        duration: 0, 
+        icon: '$',
+        description: 'Instantly grants 80 gold.'
+    },
+    DAMAGE_BOOST: { 
+        name: 'Damage Boost', 
+        color: '#ff0000', 
+        effect: 'damage', 
+        value: 2.5, 
+        duration: 12000, 
+        icon: '⚔',
+        description: 'Increases all tower damage by 2.5x for 12 seconds.'
+    },
+    SPEED_BOOST: { 
+        name: 'Speed Boost', 
+        color: '#00ff00', 
+        effect: 'speed', 
+        value: 2, 
+        duration: 10000, 
+        icon: '⚡',
+        description: 'Doubles tower fire rate for 10 seconds.'
+    },
+    MULTI_SHOT: { 
+        name: 'Multi Shot', 
+        color: '#9b59b6', 
+        effect: 'multishot', 
+        value: 5, 
+        duration: 15000, 
+        icon: '●',
+        description: 'All towers fire 5 projectiles for 15 seconds.'
+    },
+    MEGA_GOLD: {
+        name: 'Mega Gold',
+        color: '#ffaa00',
+        effect: 'gold',
+        value: 200,
+        duration: 0,
+        icon: '💰',
+        description: 'Grants a massive 200 gold bonus.'
+    }
+};
+
+// ============================================================================
+// SOUND SYSTEM
+// ============================================================================
+
+class SoundSystem {
+    constructor() {
+        this.audioContext = null;
+        this.enabled = true;
+        this.initialized = false;
+        this.masterVolume = 0.3;
+    }
+    
+    init() {
+        if (this.initialized) return;
+        try {
+            this.audioContext = new (window.AudioContext || window.webkitAudioContext)();
+            this.initialized = true;
+        } catch (e) {
+            this.enabled = false;
+        }
+    }
+    
+    playSound(type, volume = 1) {
+        if (!this.enabled || !this.initialized) return;
+        
+        try {
+            const oscillator = this.audioContext.createOscillator();
+            const gainNode = this.audioContext.createGain();
+            oscillator.connect(gainNode);
+            gainNode.connect(this.audioContext.destination);
+            
+            const finalVolume = this.masterVolume * volume;
+            
+            switch(type) {
+                case 'shoot':
+                    oscillator.frequency.setValueAtTime(800, this.audioContext.currentTime);
+                    oscillator.frequency.exponentialRampToValueAtTime(200, this.audioContext.currentTime + 0.1);
+                    gainNode.gain.setValueAtTime(finalVolume * 0.3, this.audioContext.currentTime);
+                    gainNode.gain.exponentialRampToValueAtTime(0.01, this.audioContext.currentTime + 0.1);
+                    oscillator.start();
+                    oscillator.stop(this.audioContext.currentTime + 0.1);
+                    break;
+                case 'hit':
+                    oscillator.frequency.setValueAtTime(150, this.audioContext.currentTime);
+                    gainNode.gain.setValueAtTime(finalVolume * 0.4, this.audioContext.currentTime);
+                    gainNode.gain.exponentialRampToValueAtTime(0.01, this.audioContext.currentTime + 0.05);
+                    oscillator.start();
+                    oscillator.stop(this.audioContext.currentTime + 0.05);
+                    break;
+                case 'explosion':
+                    const noiseBuffer = this.audioContext.createBuffer(1, this.audioContext.sampleRate * 0.3, this.audioContext.sampleRate);
+                    const noiseData = noiseBuffer.getChannelData(0);
+                    for (let i = 0; i < noiseBuffer.length; i++) {
+                        noiseData[i] = Math.random() * 2 - 1;
+                    }
+                    const noiseSource = this.audioContext.createBufferSource();
+                    noiseSource.buffer = noiseBuffer;
+                    const noiseGain = this.audioContext.createGain();
+                    noiseSource.connect(noiseGain);
+                    noiseGain.connect(this.audioContext.destination);
+                    noiseGain.gain.setValueAtTime(finalVolume * 0.5, this.audioContext.currentTime);
+                    noiseGain.gain.exponentialRampToValueAtTime(0.01, this.audioContext.currentTime + 0.3);
+                    noiseSource.start();
+                    return;
+                case 'powerup':
+                    oscillator.frequency.setValueAtTime(400, this.audioContext.currentTime);
+                    oscillator.frequency.exponentialRampToValueAtTime(800, this.audioContext.currentTime + 0.2);
+                    gainNode.gain.setValueAtTime(finalVolume * 0.3, this.audioContext.currentTime);
+                    gainNode.gain.exponentialRampToValueAtTime(0.01, this.audioContext.currentTime + 0.2);
+                    oscillator.start();
+                    oscillator.stop(this.audioContext.currentTime + 0.2);
+                    break;
+                case 'upgrade':
+                    oscillator.frequency.setValueAtTime(600, this.audioContext.currentTime);
+                    oscillator.frequency.exponentialRampToValueAtTime(1200, this.audioContext.currentTime + 0.15);
+                    gainNode.gain.setValueAtTime(finalVolume * 0.3, this.audioContext.currentTime);
+                    gainNode.gain.exponentialRampToValueAtTime(0.01, this.audioContext.currentTime + 0.15);
+                    oscillator.start();
+                    oscillator.stop(this.audioContext.currentTime + 0.15);
+                    break;
+                case 'ability':
+                    oscillator.frequency.setValueAtTime(300, this.audioContext.currentTime);
+                    oscillator.frequency.exponentialRampToValueAtTime(600, this.audioContext.currentTime + 0.3);
+                    gainNode.gain.setValueAtTime(finalVolume * 0.4, this.audioContext.currentTime);
+                    gainNode.gain.exponentialRampToValueAtTime(0.01, this.audioContext.currentTime + 0.3);
+                    oscillator.start();
+                    oscillator.stop(this.audioContext.currentTime + 0.3);
+                    break;
+                case 'laser':
+                    oscillator.type = 'sawtooth';
+                    oscillator.frequency.setValueAtTime(1000, this.audioContext.currentTime);
+                    oscillator.frequency.exponentialRampToValueAtTime(2000, this.audioContext.currentTime + 0.05);
+                    gainNode.gain.setValueAtTime(finalVolume * 0.2, this.audioContext.currentTime);
+                    gainNode.gain.exponentialRampToValueAtTime(0.01, this.audioContext.currentTime + 0.05);
+                    oscillator.start();
+                    oscillator.stop(this.audioContext.currentTime + 0.05);
+                    break;
+                case 'damage':
+                    oscillator.type = 'triangle';
+                    oscillator.frequency.setValueAtTime(200, this.audioContext.currentTime);
+                    oscillator.frequency.exponentialRampToValueAtTime(100, this.audioContext.currentTime + 0.2);
+                    gainNode.gain.setValueAtTime(finalVolume * 0.4, this.audioContext.currentTime);
+                    gainNode.gain.exponentialRampToValueAtTime(0.01, this.audioContext.currentTime + 0.2);
+                    oscillator.start();
+                    oscillator.stop(this.audioContext.currentTime + 0.2);
+                    break;
+                case 'wave':
+                    oscillator.frequency.setValueAtTime(400, this.audioContext.currentTime);
+                    oscillator.frequency.exponentialRampToValueAtTime(600, this.audioContext.currentTime + 0.5);
+                    gainNode.gain.setValueAtTime(finalVolume * 0.3, this.audioContext.currentTime);
+                    gainNode.gain.exponentialRampToValueAtTime(0.01, this.audioContext.currentTime + 0.5);
+                    oscillator.start();
+                    oscillator.stop(this.audioContext.currentTime + 0.5);
+                    break;
+                case 'sell':
+                    oscillator.frequency.setValueAtTime(500, this.audioContext.currentTime);
+                    oscillator.frequency.exponentialRampToValueAtTime(300, this.audioContext.currentTime + 0.2);
+                    gainNode.gain.setValueAtTime(finalVolume * 0.4, this.audioContext.currentTime);
+                    gainNode.gain.exponentialRampToValueAtTime(0.01, this.audioContext.currentTime + 0.2);
+                    oscillator.start();
+                    oscillator.stop(this.audioContext.currentTime + 0.2);
+                    break;
+                case 'event':
+                    oscillator.frequency.setValueAtTime(800, this.audioContext.currentTime);
+                    oscillator.frequency.exponentialRampToValueAtTime(1200, this.audioContext.currentTime + 0.4);
+                    gainNode.gain.setValueAtTime(finalVolume * 0.5, this.audioContext.currentTime);
+                    gainNode.gain.exponentialRampToValueAtTime(0.01, this.audioContext.currentTime + 0.4);
+                    oscillator.start();
+                    oscillator.stop(this.audioContext.currentTime + 0.4);
+                    break;
+            }
+        } catch (e) {
+            console.warn('Sound error', e);
+        }
+    }
+    
+    toggle() {
+        this.enabled = !this.enabled;
+        return this.enabled;
+    }
+}
+
+// ============================================================================
+// UTILITY FUNCTIONS
+// ============================================================================
+
+const distance = (x1, y1, x2, y2) => Math.sqrt((x2 - x1) ** 2 + (y2 - y1) ** 2);
+const angle = (x1, y1, x2, y2) => Math.atan2(y2 - y1, x2 - x1);
+const randomInRange = (min, max) => Math.random() * (max - min) + min;
+const randomChoice = (array) => array[Math.floor(Math.random() * array.length)];
+
+const gridToWorld = (gridX, gridY, gridSize, viewSize, canvasWidth, canvasHeight) => {
+    const cellSize = Math.min(canvasWidth, canvasHeight) / viewSize;
+    const offsetX = (canvasWidth - cellSize * viewSize) / 2;
+    const offsetY = (canvasHeight - cellSize * viewSize) / 2;
+    return {
+        x: offsetX + (gridX + 0.5) * cellSize,
+        y: offsetY + (gridY + 0.5) * cellSize,
+        cellSize
+    };
+};
+
+const worldToGrid = (worldX, worldY, gridSize, viewSize, canvasWidth, canvasHeight) => {
+    const cellSize = Math.min(canvasWidth, canvasHeight) / viewSize;
+    const offsetX = (canvasWidth - cellSize * viewSize) / 2;
+    const offsetY = (canvasHeight - cellSize * viewSize) / 2;
+    return {
+        gridX: Math.floor((worldX - offsetX) / cellSize),
+        gridY: Math.floor((worldY - offsetY) / cellSize),
+        cellSize
+    };
+};
+
+// ============================================================================
+// SAVE/LOAD SYSTEM
+// ============================================================================
+
+const saveGame = (gameData) => {
+    try {
+        const saveData = {
+            version: '2.0',
+            timestamp: Date.now(),
+            ...gameData
+        };
+        localStorage.setItem('towerDefenseSave', JSON.stringify(saveData));
+        return true;
+    } catch (e) {
+        console.error('Save failed:', e);
+        return false;
+    }
+};
+
+const loadGame = () => {
+    try {
+        const saveData = localStorage.getItem('towerDefenseSave');
+        if (!saveData) return null;
+        const parsed = JSON.parse(saveData);
+        if (parsed.version === '2.0') return parsed;
+        return null;
+    } catch (e) {
+        console.error('Load failed:', e);
+        return null;
+    }
+};
+
+const deleteSave = () => {
+    try {
+        localStorage.removeItem('towerDefenseSave');
+        return true;
+    } catch (e) {
+        return false;
+    }
+};
+
+// ============================================================================
+// GAME CLASSES
+// ============================================================================
+
+class Tower {
+    constructor(gridX, gridY, type, id, difficultyConfig) {
+        this.id = id;
+        this.gridX = gridX;
+        this.gridY = gridY;
+        this.type = type;
+        this.typeData = GAME_CONFIG.towerTypes[type] || GAME_CONFIG.towerTypes.CANNON;
+        
+        this.size = this.typeData.size || 50;
+        this.color = this.typeData.color;
+        
+        this.maxHealth = type === 'CENTRAL' ? GAME_CONFIG.centralTower.baseHealth : 80;
+        this.health = this.maxHealth;
+        this.damage = this.typeData.baseDamage;
+        this.fireRate = this.typeData.baseFireRate;
+        this.range = this.typeData.baseRange;
+        this.lastFire = 0;
+        this.target = null;
+        this.rotation = 0;
+        
+        this.damageLevel = 1;
+        this.fireRateLevel = 1;
+        this.rangeLevel = 1;
+        this.healthLevel = 1;
+        
+        this.piercing = this.typeData.piercing || false;
+        this.explosive = this.typeData.explosive || false;
+        this.isShield = this.typeData.isShield || false;
+        this.isSupport = this.typeData.isSupport || false;
+        this.isGoldMine = this.typeData.isGoldMine || false;
+        this.slowEffect = this.typeData.slowEffect || 0;
+        this.slowDuration = this.typeData.slowDuration || 0;
+        this.explosionRadius = this.typeData.explosionRadius || 0;
+        this.shieldStrength = this.typeData.shieldStrength || 0;
+        this.buffMultiplier = this.typeData.buffMultiplier || 1;
+        this.goldPerSecond = this.typeData.goldPerSecond || 0;
+        this.multiShot = 1;
+        this.isCentral = id === 'central';
+        
+        this.totalInvestment = this.typeData.baseCost || 0;
+        this.lastGoldGeneration = Date.now();
+        
+        if (this.isCentral) {
+            this.playRadius = GAME_CONFIG.centralTower.basePlayRadius;
+            this.radiusLevel = 1;
+        }
+        
+        this.shieldPulse = 0;
+        this.supportPulse = 0;
+        this.goldMinePulse = 0;
+    }
+    
+    takeDamage(amount) {
+        this.health -= amount;
+        return this.health <= 0;
+    }
+    
+    heal(amount) {
+        this.health = Math.min(this.health + amount, this.maxHealth);
+    }
+    
+    canFire(currentTime) {
+        if (this.isShield || this.isSupport || this.isGoldMine) return false;
+        return currentTime - this.lastFire >= this.fireRate;
+    }
+    
+    fire(currentTime) {
+        this.lastFire = currentTime;
+    }
+    
+    canUpgrade(upgradeType) {
+        const maxUpgrades = this.isCentral 
+            ? GAME_CONFIG.centralTower 
+            : this.typeData.maxUpgrades;
+        
+        switch(upgradeType) {
+            case 'damage':
+                return this.damageLevel < (maxUpgrades.maxDamageUpgrades || maxUpgrades.damage || 15);
+            case 'fireRate':
+                return this.fireRateLevel < (maxUpgrades.maxFireRateUpgrades || maxUpgrades.fireRate || 15);
+            case 'range':
+                return this.rangeLevel < (maxUpgrades.maxRangeUpgrades || maxUpgrades.range || 999);
+            case 'health':
+                return this.healthLevel < (maxUpgrades.maxHealthUpgrades || maxUpgrades.health || 999);
+            default:
+                return false;
+        }
+    }
+    
+    upgradeDamage() {
+        if (!this.canUpgrade('damage')) return false;
+        this.damageLevel++;
+        this.damage = Math.floor(this.typeData.baseDamage * Math.pow(1.5, this.damageLevel - 1));
+        return true;
+    }
+    
+    upgradeFireRate() {
+        if (!this.canUpgrade('fireRate')) return false;
+        this.fireRateLevel++;
+        this.fireRate = Math.max(50, Math.floor(this.typeData.baseFireRate / Math.pow(1.3, this.fireRateLevel - 1)));
+        return true;
+    }
+    
+    upgradeRange() {
+        if (!this.canUpgrade('range')) return false;
+        this.rangeLevel++;
+        this.range = this.typeData.baseRange * Math.pow(1.25, this.rangeLevel - 1);
+        return true;
+    }
+    
+    upgradeHealth() {
+        if (!this.canUpgrade('health')) return false;
+        this.healthLevel++;
+        const oldMax = this.maxHealth;
+        this.maxHealth = Math.floor((this.isCentral ? GAME_CONFIG.centralTower.baseHealth : 80) * Math.pow(1.4, this.healthLevel - 1));
+        this.health += (this.maxHealth - oldMax);
+        return true;
+    }
+    
+    upgradePlayRadius(currentPlayRadius) {
+        if (!this.isCentral) return { success: false };
+        if (this.radiusLevel >= GAME_CONFIG.centralTower.maxRadiusUpgrades) {
+            return { success: false };
+        }
+        
+        this.radiusLevel++;
+        this.playRadius += GAME_CONFIG.centralTower.radiusUpgradeIncrement;
+        
+        return { success: true, newPlayRadius: this.playRadius };
+    }
+    
+    getRadiusUpgradeCost() {
+        if (!this.isCentral) return 0;
+        return Math.floor(GAME_CONFIG.centralTower.radiusUpgradeCost * Math.pow(1.6, this.radiusLevel - 1));
+    }
+    
+    generateGold(currentTime) {
+        if (!this.isGoldMine) return 0;
+        const timeSinceLastGen = currentTime - this.lastGoldGeneration;
+        const goldGenerated = (timeSinceLastGen / 1000) * this.goldPerSecond;
+        this.lastGoldGeneration = currentTime;
+        return goldGenerated;
+    }
+}
+
+class Enemy {
+    constructor(type, waveNumber, spawnSide, viewSize, difficultyConfig, gridSize) {
+        this.type = type;
+        this.typeData = ENEMY_TYPES[type];
+        
+        const baseHealth = GAME_CONFIG.enemy.baseHealth * this.typeData.health * difficultyConfig.enemyHealthMult;
+        const baseSpeed = GAME_CONFIG.enemy.baseSpeed * this.typeData.speed * difficultyConfig.enemySpeedMult;
+        const baseDamage = this.typeData.damage * difficultyConfig.enemyDamageMult;
+        
+        const waveMultiplier = Math.pow(GAME_CONFIG.wave.difficultyMultiplier, waveNumber - 1);
+        const goldScaling = Math.pow(GAME_CONFIG.enemy.goldScaling, waveNumber - 1);
+        
+        this.maxHealth = baseHealth * waveMultiplier;
+        this.health = this.maxHealth;
+        this.baseSpeed = baseSpeed;
+        this.speed = baseSpeed;
+        this.damage = Math.floor(baseDamage * Math.sqrt(waveMultiplier));
+        this.reward = Math.max(1, Math.floor(GAME_CONFIG.enemy.baseReward * this.typeData.reward * goldScaling * difficultyConfig.goldMult));
+        
+        this.size = 30 * this.typeData.size;
+        this.color = this.typeData.color;
+        
+        this.spawnSide = spawnSide;
+        this.initializePosition(spawnSide, viewSize, gridSize);
+        
+        this.targetX = viewSize / 2;
+        this.targetY = viewSize / 2;
+        this.angle = 0;
+        this.alive = true;
+        this.id = Math.random();
+        
+        this.hasShield = this.typeData.special === 'shield';
+        this.shieldHealth = this.hasShield ? this.maxHealth * 0.5 : 0;
+        this.canHeal = this.typeData.special === 'heal';
+        this.healCooldown = 0;
+        this.isBoss = this.typeData.special === 'boss';
+        this.canSplit = this.typeData.special === 'split';
+        this.hasSplit = false;
+        this.isFlying = this.typeData.special === 'flying';
+        this.hasArmor = this.typeData.special === 'armor';
+        this.armorReduction = this.hasArmor ? 0.3 : 0;
+        this.canRegen = this.typeData.special === 'regen';
+        this.regenRate = this.canRegen ? 0.005 : 0;
+        this.isGhost = this.typeData.special === 'ghost';
+        this.ghostPhase = 0;
+        this.isBerserker = this.typeData.special === 'berserker';
+        this.isNecromancer = this.typeData.special === 'necromancer';
+        this.necromancerSummoned = false;
+        this.isTitan = this.typeData.special === 'titan';
+        
+        this.hitFlash = 0;
+        this.freezeTime = 0;
+        this.slowedUntil = 0;
+        this.slowMultiplier = 1;
+    }
+    
+    initializePosition(side, viewSize, gridSize) {
+        const margin = 2;
+        const spawnDistance = viewSize + 3;
+        
+        switch(side) {
+            case 'top':
+                this.gridX = randomInRange(margin, viewSize - margin);
+                this.gridY = -spawnDistance;
+                break;
+            case 'bottom':
+                this.gridX = randomInRange(margin, viewSize - margin);
+                this.gridY = viewSize + spawnDistance;
+                break;
+            case 'left':
+                this.gridX = -spawnDistance;
+                this.gridY = randomInRange(margin, viewSize - margin);
+                break;
+            case 'right':
+                this.gridX = viewSize + spawnDistance;
+                this.gridY = randomInRange(margin, viewSize - margin);
+                break;
+        }
+    }
+    
+    update(towers, currentTime, gridSize) {
+        if (this.freezeTime > currentTime) return;
+        
+        let closestTower = towers[0];
+        let closestDist = distance(this.gridX, this.gridY, closestTower.gridX, closestTower.gridY);
+        
+        for (let tower of towers) {
+            const dist = distance(this.gridX, this.gridY, tower.gridX, tower.gridY);
+            if (dist < closestDist) {
+                closestDist = dist;
+                closestTower = tower;
+            }
+        }
+        
+        this.targetX = closestTower.gridX;
+        this.targetY = closestTower.gridY;
+        this.angle = angle(this.gridX, this.gridY, this.targetX, this.targetY);
+        
+        let speedMultiplier = 1;
+        if (currentTime < this.slowedUntil) {
+            speedMultiplier = this.slowMultiplier;
+        }
+        
+        if (this.isBerserker) {
+            const healthPercent = this.health / this.maxHealth;
+            speedMultiplier *= (1 + (1 - healthPercent) * 0.5);
+        }
+        
+        this.speed = this.baseSpeed * speedMultiplier;
+        const moveSpeed = this.speed * 0.02;
+        this.gridX += Math.cos(this.angle) * moveSpeed;
+        this.gridY += Math.sin(this.angle) * moveSpeed;
+        
+        if (this.canRegen) this.heal(this.maxHealth * this.regenRate);
+        if (this.canHeal && currentTime > this.healCooldown) {
+            this.heal(this.maxHealth * 0.02);
+            this.healCooldown = currentTime + 2000;
+        }
+        if (this.isGhost) this.ghostPhase = (this.ghostPhase + 0.05) % (Math.PI * 2);
+        if (this.hitFlash > 0) this.hitFlash--;
+    }
+    
+    takeDamage(amount) {
+        let finalDamage = amount;
+        if (this.hasArmor) finalDamage *= (1 - this.armorReduction);
+        if (this.isGhost && Math.random() < 0.3) return false;
+        
+        if (this.isBerserker) {
+            const healthPercent = this.health / this.maxHealth;
+            if (healthPercent < 0.5) {
+                finalDamage *= 0.8;
+            }
+        }
+        
+        if (this.hasShield && this.shieldHealth > 0) {
+            this.shieldHealth -= finalDamage;
+            if (this.shieldHealth < 0) {
+                this.health += this.shieldHealth;
+                this.shieldHealth = 0;
+            }
+        } else {
+            this.health -= finalDamage;
+        }
+        
+        this.hitFlash = 5;
+        return this.health <= 0;
+    }
+    
+    getDamage() {
+        let damage = this.damage;
+        if (this.isBerserker) {
+            const healthPercent = this.health / this.maxHealth;
+            damage *= (1 + (1 - healthPercent) * 0.5);
+        }
+        return damage;
+    }
+    
+    heal(amount) {
+        this.health = Math.min(this.health + amount, this.maxHealth);
+    }
+    
+    freeze(duration) {
+        this.freezeTime = Date.now() + duration;
+    }
+    
+    applySlow(multiplier, duration, currentTime) {
+        this.slowedUntil = currentTime + duration;
+        this.slowMultiplier = multiplier;
+    }
+    
+    shouldSplit() {
+        return this.canSplit && !this.hasSplit && this.health < this.maxHealth * 0.5;
+    }
+    
+    split() {
+        this.hasSplit = true;
+    }
+    
+    shouldSummon() {
+        return this.isNecromancer && !this.necromancerSummoned && this.health < this.maxHealth * 0.5;
+    }
+    
+    summon() {
+        this.necromancerSummoned = true;
+    }
+}
+
+class Projectile {
+    constructor(tower, targetEnemy, damage, gridSize) {
+        this.gridX = tower.gridX;
+        this.gridY = tower.gridY;
+        this.targetGridX = targetEnemy.gridX;
+        this.targetGridY = targetEnemy.gridY;
+        this.damage = damage;
+        this.speed = tower.typeData.projectileSpeed * 0.02;
+        this.color = tower.typeData.projectileColor;
+        this.angle = angle(this.gridX, this.gridY, this.targetGridX, this.targetGridY);
+        this.alive = true;
+        this.piercing = tower.piercing;
+        this.explosive = tower.explosive;
+        this.explosionRadius = tower.explosionRadius;
+        this.slowEffect = tower.slowEffect;
+        this.slowDuration = tower.slowDuration;
+        this.hitEnemies = new Set();
+        this.towerType = tower.type;
+        this.distanceTraveled = 0;
+        this.maxDistance = tower.range * 1.5;
+    }
+    
+    update() {
+        const dx = Math.cos(this.angle) * this.speed;
+        const dy = Math.sin(this.angle) * this.speed;
+        this.gridX += dx;
+        this.gridY += dy;
+        this.distanceTraveled += this.speed;
+        
+        if (this.distanceTraveled > this.maxDistance) {
+            this.alive = false;
+        }
+    }
+}
+
+class Particle {
+    constructor(gridX, gridY, color, size = 3) {
+        this.gridX = gridX;
+        this.gridY = gridY;
+        this.color = color;
+        this.size = size;
+        this.life = 30;
+        this.maxLife = 30;
+        
+        const pAngle = Math.random() * Math.PI * 2;
+        const pSpeed = randomInRange(0.02, 0.08);
+        this.vx = Math.cos(pAngle) * pSpeed;
+        this.vy = Math.sin(pAngle) * pSpeed;
+    }
+    
+    update() {
+        this.gridX += this.vx;
+        this.gridY += this.vy;
+        this.vy += 0.004;
+        this.life--;
+        this.size = Math.max(0.5, this.size * 0.97);
+    }
+    
+    isAlive() {
+        return this.life > 0;
+    }
+}
+
+class PowerUp {
+    constructor(gridX, gridY, type) {
+        this.gridX = gridX;
+        this.gridY = gridY;
+        this.type = type;
+        this.data = POWERUP_TYPES[type];
+        this.size = 0.4;
+        this.lifespan = 12000;
+        this.createdAt = Date.now();
+        this.alive = true;
+        this.bobOffset = Math.random() * Math.PI * 2;
+    }
+    
+    update(currentTime) {
+        if (currentTime - this.createdAt > this.lifespan) {
+            this.alive = false;
+        }
+    }
+}
+
+class Explosion {
+    constructor(gridX, gridY, maxRadius = 1.2, damage = 50) {
+        this.gridX = gridX;
+        this.gridY = gridY;
+        this.maxRadius = maxRadius;
+        this.radius = 0;
+        this.damage = damage;
+        this.life = 25;
+        this.maxLife = 25;
+        this.hasDealtDamage = false;
+    }
+    
+    update() {
+        this.radius = (this.maxRadius / this.maxLife) * (this.maxLife - this.life);
+        this.life--;
+    }
+    
+    isAlive() {
+        return this.life > 0;
+    }
+}
+
+// ============================================================================
+// GUIDEBOOK DATA
+// ============================================================================
+
+const GUIDEBOOK_DATA = {
+    towers: GAME_CONFIG.towerTypes,
+    enemies: ENEMY_TYPES,
+    powerups: POWERUP_TYPES,
+    abilities: GAME_CONFIG.abilities,
+    mechanics: {
+        'Grid System': {
+            description: 'Towers can only be placed on grid cells within the play radius. The grid prevents tower overlap and ensures strategic placement.'
+        },
+        'Play Radius': {
+            description: 'The circular area around your central tower where you can build. Expand it by upgrading the central tower\'s radius.'
+        },
+        'Zoom System': {
+            description: 'As you expand your base, the view zooms out to show more of the battlefield. Towers and enemies scale down visually.'
+        },
+        'Tower Limits': {
+            description: 'Each tower type has a placement limit based on your expansion level. Expand to place more of the same tower type.'
+        },
+        'Upgrade Caps': {
+            description: 'Regular towers have upgrade limits. The central tower has unlimited HP and range upgrades but limited damage/fire rate.'
+        },
+        'Gold Scaling': {
+            description: 'Enemy gold rewards decrease slightly each wave (95% of previous). Use Gold Mine towers for steady income.'
+        },
+        'Random Events': {
+            description: 'Starting wave 15, random events may occur: Boss Rush, Gold Rain, Speed Boost, Double Enemies, Mega Boss, or Treasure Wave.'
+        },
+        'Difficulty Modes': {
+            description: 'Easy: 70% enemy stats, 150% gold. Medium: Normal. Hard: 150% enemy stats, 100% gold. God: 300% enemy stats, 80% gold.'
+        },
+        'Selling Towers': {
+            description: 'Sell unwanted towers for 60% of total investment (build + upgrade costs). Strategic for repositioning.'
+        },
+        'Auto-Save': {
+            description: 'Game auto-saves every 3 minutes. Manually save anytime from the pause menu. Load saves from the main menu.'
+        }
+    }
+};
+
+// ============================================================================
+// MAIN GAME COMPONENT
+// ============================================================================
+
+function TowerDefenseGame() {
+    const canvasRef = useRef(null);
+    const soundSystemRef = useRef(new SoundSystem());
+    const lastUpdateRef = useRef(Date.now());
+    const cheatInputRef = useRef('');
+    const cheatTimeoutRef = useRef(null);
+    
+    const [gameState, setGameState] = useState('menu');
+    const [difficulty, setDifficulty] = useState('MEDIUM');
+    const [score, setScore] = useState(0);
+    const [gold, setGold] = useState(0);
+    const [wave, setWave] = useState(0);
+    const [enemiesRemaining, setEnemiesRemaining] = useState(0);
+    const [highScore, setHighScore] = useState(0);
+    const [viewSize, setViewSize] = useState(GAME_CONFIG.baseViewSize);
+    const [soundEnabled, setSoundEnabled] = useState(true);
+    const [placementMode, setPlacementMode] = useState(null);
+    const [waveReady, setWaveReady] = useState(false);
+    const [showGuidebook, setShowGuidebook] = useState(false);
+    const [guidebookSearch, setGuidebookSearch] = useState('');
+    const [currentEvent, setCurrentEvent] = useState(null);
+    const [notification, setNotification] = useState(null);
+    
+    const [stats, setStats] = useState({
+        enemiesKilled: 0,
+        totalDamageDealt: 0,
+        shotsFired: 0,
+        accuracy: 0,
+        wavesCompleted: 0,
+        goldEarned: 0,
+        goldSpent: 0,
+        powerUpsCollected: 0,
+        towersPlaced: 0,
+        towersUpgraded: 0,
+        towersSold: 0
+    });
+    
+    const [towerPlacementCounts, setTowerPlacementCounts] = useState({});
+    const [activeEffects, setActiveEffects] = useState([]);
+    const [lastAutoSave, setLastAutoSave] = useState(Date.now());
+    
+    const gameObjectsRef = useRef({
+        towers: [],
+        enemies: [],
+        projectiles: [],
+        particles: [],
+        powerUps: [],
+        explosions: []
+    });
+    
+    const gameStateRef = useRef({
+        waveInProgress: false,
+        waveStartTime: 0,
+        nextWaveTime: 0,
+        abilities: {
+            freeze: { ready: true, lastUsed: 0 },
+            nuke: { ready: true, lastUsed: 0 },
+            shield: { ready: true, lastUsed: 0 },
+            rage: { ready: true, lastUsed: 0 },
+            repair: { ready: true, lastUsed: 0 }
+        },
+        shieldActive: false,
+        rageActive: false,
+        damageBoostActive: false,
+        speedBoostActive: false,
+        multiShotActive: false,
+        effectTimers: {},
+        selectedTower: null,
+        enemiesSpawned: 0,
+        enemiesToSpawn: 0,
+        centralTower: null,
+        waitingForWaveStart: false,
+        difficulty: 'MEDIUM',
+        gridSize: GAME_CONFIG.gridSize,
+        currentEvent: null
+    });
+    
+    const difficultyConfig = useMemo(() => 
+        GAME_CONFIG.difficulties[difficulty], 
+    [difficulty]);
+    
+    // ============================================================================
+    // GAME INITIALIZATION
+    // ============================================================================
+    
+    const getTowerPlacementLimit = useCallback((towerType) => {
+        const centralTower = gameStateRef.current.centralTower;
+        if (!centralTower) return 1;
+        
+        const baseLimit = 1;
+        const expansionBonus = centralTower.radiusLevel - 1;
+        return baseLimit + expansionBonus;
+    }, []);
+    
+    const getTowerCost = useCallback((towerType) => {
+        const typeData = GAME_CONFIG.towerTypes[towerType];
+        const placementCount = towerPlacementCounts[towerType] || 0;
+        return typeData.baseCost + (typeData.costIncrease * placementCount);
+    }, [towerPlacementCounts]);
+    
+    const initGame = useCallback((selectedDifficulty = 'MEDIUM', loadedData = null) => {
+        soundSystemRef.current.init();
+        
+        const diffConfig = GAME_CONFIG.difficulties[selectedDifficulty];
+        
+        if (loadedData) {
+            // Load from save
+            setScore(loadedData.score);
+            setGold(loadedData.gold);
+            setWave(loadedData.wave);
+            setViewSize(loadedData.viewSize);
+            setStats(loadedData.stats);
+            setTowerPlacementCounts(loadedData.towerPlacementCounts || {});
+            setDifficulty(selectedDifficulty);
+            
+            // Reconstruct towers
+            const towers = loadedData.towers.map(t => {
+                const tower = new Tower(t.gridX, t.gridY, t.type, t.id, diffConfig);
+                tower.health = t.health;
+                tower.maxHealth = t.maxHealth;
+                tower.damage = t.damage;
+                tower.fireRate = t.fireRate;
+                tower.range = t.range;
+                tower.damageLevel = t.damageLevel;
+                tower.fireRateLevel = t.fireRateLevel;
+                tower.rangeLevel = t.rangeLevel;
+                tower.healthLevel = t.healthLevel;
+                tower.totalInvestment = t.totalInvestment;
+                if (t.isCentral) {
+                    tower.playRadius = t.playRadius;
+                    tower.radiusLevel = t.radiusLevel;
+                }
+                return tower;
+            });
+            
+            const centralTower = towers.find(t => t.isCentral);
+            
+            gameObjectsRef.current = {
+                towers: towers,
+                enemies: [],
+                projectiles: [],
+                particles: [],
+                powerUps: [],
+                explosions: []
+            };
+            
+            gameStateRef.current = {
+                ...gameStateRef.current,
+                selectedTower: centralTower,
+                centralTower: centralTower,
+                difficulty: selectedDifficulty,
+                waitingForWaveStart: false
+            };
+            
+            setWaveReady(true);
+            return;
+        }
+        
+        // New game
+        const centerGrid = Math.floor(GAME_CONFIG.baseViewSize / 2);
+        const centralTower = new Tower(
+            centerGrid,
+            centerGrid,
+            'CENTRAL',
+            'central',
+            diffConfig
+        );
+        
+        centralTower.damage = GAME_CONFIG.centralTower.baseDamage;
+        centralTower.fireRate = GAME_CONFIG.centralTower.baseFireRate;
+        centralTower.range = GAME_CONFIG.centralTower.baseRange;
+        centralTower.maxHealth = GAME_CONFIG.centralTower.baseHealth;
+        centralTower.health = centralTower.maxHealth;
+        
+        gameObjectsRef.current = {
+            towers: [centralTower],
+            enemies: [],
+            projectiles: [],
+            particles: [],
+            powerUps: [],
+            explosions: []
+        };
+        
+        gameStateRef.current = {
+            waveInProgress: false,
+            waveStartTime: 0,
+            nextWaveTime: 0,
+            abilities: {
+                freeze: { ready: true, lastUsed: 0 },
+                nuke: { ready: true, lastUsed: 0 },
+                shield: { ready: true, lastUsed: 0 },
+                rage: { ready: true, lastUsed: 0 },
+                repair: { ready: true, lastUsed: 0 }
+            },
+            shieldActive: false,
+            rageActive: false,
+            damageBoostActive: false,
+            speedBoostActive: false,
+            multiShotActive: false,
+            effectTimers: {},
+            selectedTower: centralTower,
+            enemiesSpawned: 0,
+            enemiesToSpawn: 0,
+            centralTower: centralTower,
+            waitingForWaveStart: false,
+            difficulty: selectedDifficulty,
+            gridSize: GAME_CONFIG.gridSize,
+            currentEvent: null
+        };
+        
+        setScore(0);
+        setGold(diffConfig.startingGold);
+        setWave(0);
+        setEnemiesRemaining(0);
+        setActiveEffects([]);
+        setWaveReady(true);
+        setViewSize(GAME_CONFIG.baseViewSize);
+        setTowerPlacementCounts({});
+        setCurrentEvent(null);
+        setDifficulty(selectedDifficulty);
+        setStats({
+            enemiesKilled: 0,
+            totalDamageDealt: 0,
+            shotsFired: 0,
+            accuracy: 0,
+            wavesCompleted: 0,
+            goldEarned: 0,
+            goldSpent: 0,
+            powerUpsCollected: 0,
+            towersPlaced: 0,
+            towersUpgraded: 0,
+            towersSold: 0
+        });
+    }, []);
+    
+    // ============================================================================
+    // SAVE/LOAD FUNCTIONS
+    // ============================================================================
+    
+    const saveGameState = useCallback(() => {
+        const saveData = {
+            score,
+            gold,
+            wave,
+            viewSize,
+            difficulty,
+            stats,
+            towerPlacementCounts,
+            towers: gameObjectsRef.current.towers.map(t => ({
+                gridX: t.gridX,
+                gridY: t.gridY,
+                type: t.type,
+                id: t.id,
+                health: t.health,
+                maxHealth: t.maxHealth,
+                damage: t.damage,
+                fireRate: t.fireRate,
+                range: t.range,
+                damageLevel: t.damageLevel,
+                fireRateLevel: t.fireRateLevel,
+                rangeLevel: t.rangeLevel,
+                healthLevel: t.healthLevel,
+                totalInvestment: t.totalInvestment,
+                isCentral: t.isCentral,
+                playRadius: t.playRadius,
+                radiusLevel: t.radiusLevel
+            }))
+        };
+        
+        const success = saveGame(saveData);
+        if (success) {
+            showNotification('Game Saved!', '#00ff00');
+            setLastAutoSave(Date.now());
+        }
+        return success;
+    }, [score, gold, wave, viewSize, difficulty, stats, towerPlacementCounts]);
+    
+    const loadGameState = useCallback(() => {
+        const saveData = loadGame();
+        if (saveData) {
+            initGame(saveData.difficulty, saveData);
+            setGameState('playing');
+            showNotification('Game Loaded!', '#00aaff');
+            return true;
+        }
+        return false;
+    }, [initGame]);
+    
+    // ============================================================================
+    // NOTIFICATION SYSTEM
+    // ============================================================================
+    
+    const showNotification = useCallback((message, color = '#ffd700') => {
+        setNotification({ message, color });
+        setTimeout(() => setNotification(null), 3000);
+    }, []);
+    
+    // ============================================================================
+    // WAVE MANAGEMENT
+    // ============================================================================
+    
+    const getEnemyTypesForWave = useCallback((waveNum) => {
+        const types = ['BASIC'];
+        if (waveNum >= 2) types.push('FAST');
+        if (waveNum >= 3) types.push('TANK');
+        if (waveNum >= 4) types.push('SWIFT');
+        if (waveNum >= 5) types.push('HEALER');
+        if (waveNum >= 6) types.push('FLYING');
+        if (waveNum >= 7) types.push('REGEN');
+        if (waveNum >= 8) types.push('SPLITTER');
+        if (waveNum >= 9) types.push('ARMORED');
+        if (waveNum >= 10) types.push('SHIELDED');
+        if (waveNum >= 12) types.push('GHOST');
+        if (waveNum >= 14) types.push('BERSERKER');
+        if (waveNum >= 16) types.push('NECROMANCER');
+        if (waveNum >= 18) types.push('TITAN');
+        if (waveNum % 5 === 0) types.push('BOSS', 'BOSS');
+        return types;
+    }, []);
+    
+    const triggerRandomEvent = useCallback((waveNum) => {
+        if (waveNum < GAME_CONFIG.randomEvents.minWave) return null;
+        if (Math.random() > GAME_CONFIG.randomEvents.chance) return null;
+        
+        const eventTypes = Object.keys(GAME_CONFIG.randomEvents.types);
+        const randomEvent = randomChoice(eventTypes);
+        return randomEvent;
+    }, []);
+    
+    const spawnEnemy = useCallback((waveNum, viewSz) => {
+        const availableTypes = getEnemyTypesForWave(waveNum);
+        let type = randomChoice(availableTypes);
+        
+        const event = gameStateRef.current.currentEvent;
+        if (event === 'BOSS_RUSH') {
+            type = Math.random() < 0.7 ? 'BOSS' : randomChoice(availableTypes);
+        } else if (event === 'MEGA_BOSS') {
+            type = 'BOSS';
+        }
+        
+        const side = randomChoice(['top', 'bottom', 'left', 'right']);
+        const enemy = new Enemy(type, waveNum, side, viewSz, difficultyConfig, GAME_CONFIG.gridSize);
+        gameObjectsRef.current.enemies.push(enemy);
+    }, [getEnemyTypesForWave, difficultyConfig]);
+    
+    const startWave = useCallback((doubleWave = false) => {
+        if (gameStateRef.current.waveInProgress) return;
+        
+        const newWave = wave + 1;
+        setWave(newWave);
+        setWaveReady(false);
+        soundSystemRef.current.playSound('wave', 0.5);
+        
+        const event = triggerRandomEvent(newWave);
+        gameStateRef.current.currentEvent = event;
+        setCurrentEvent(event);
+        
+        if (event) {
+            const eventData = GAME_CONFIG.randomEvents.types[event];
+            showNotification(eventData.name, eventData.color);
+            soundSystemRef.current.playSound('event', 0.7);
+        }
+        
+        let multiplier = doubleWave ? 2 : 1;
+        if (event === 'DOUBLE_ENEMIES') multiplier *= 2;
+        
+        const enemyCount = (GAME_CONFIG.wave.baseEnemyCount + (GAME_CONFIG.wave.countIncrement * (newWave - 1))) * multiplier;
+        gameStateRef.current.enemiesToSpawn = enemyCount;
+        gameStateRef.current.enemiesSpawned = 0;
+        gameStateRef.current.waveInProgress = true;
+        gameStateRef.current.waveStartTime = Date.now();
+        gameStateRef.current.waitingForWaveStart = false;
+        setEnemiesRemaining(enemyCount);
+        
+        if (doubleWave) {
+            const bonus = newWave * 30;
+            setGold(prev => prev + bonus);
+            setScore(prev => prev + (newWave * 100));
+        }
+        
+        if (event === 'GOLD_RAIN') {
+            const goldBonus = newWave * 50;
+            setGold(prev => prev + goldBonus);
+        }
+        
+        if (event === 'SPEED_BOOST') {
+            setActiveEffects(prev => [...prev, {
+                type: 'speed',
+                endTime: Date.now() + 20000,
+                name: 'Event Speed Boost'
+            }]);
+            gameStateRef.current.speedBoostActive = true;
+            gameStateRef.current.effectTimers.speed = Date.now() + 20000;
+        }
+    }, [wave, triggerRandomEvent, showNotification]);
+    
+    // ============================================================================
+    // TOWER MANAGEMENT
+    // ============================================================================
+    
+    const findTarget = useCallback((tower, enemies) => {
+        let closestEnemy = null;
+        let closestDist = Infinity;
+        
+        for (let enemy of enemies) {
+            if (!enemy.alive) continue;
+            const dist = distance(tower.gridX, tower.gridY, enemy.gridX, enemy.gridY);
+            if (dist <= tower.range && dist < closestDist) {
+                closestDist = dist;
+                closestEnemy = enemy;
+            }
+        }
+        return closestEnemy;
+    }, []);
+    
+    const canPlaceTower = useCallback((gridX, gridY, towerType) => {
+        const centralTower = gameStateRef.current.centralTower;
+        if (!centralTower) return false;
+        
+        const distFromCenter = distance(gridX, gridY, centralTower.gridX, centralTower.gridY);
+        if (distFromCenter > centralTower.playRadius) return false;
+        
+        for (let tower of gameObjectsRef.current.towers) {
+            if (tower.gridX === gridX && tower.gridY === gridY) return false;
+        }
+        
+        const placementCount = towerPlacementCounts[towerType] || 0;
+        const limit = getTowerPlacementLimit(towerType);
+        if (placementCount >= limit) return false;
+        
+        return true;
+    }, [towerPlacementCounts, getTowerPlacementLimit]);
+    
+    const placeTower = useCallback((gridX, gridY, towerType) => {
+        const cost = getTowerCost(towerType);
+        if (gold < cost) return { success: false, reason: 'Not enough gold' };
+        if (!canPlaceTower(gridX, gridY, towerType)) return { success: false, reason: 'Invalid placement' };
+        
+        setGold(prev => prev - cost);
+        setStats(prev => ({ ...prev, goldSpent: prev.goldSpent + cost, towersPlaced: prev.towersPlaced + 1 }));
+        soundSystemRef.current.playSound('upgrade', 0.4);
+        
+        const newTower = new Tower(gridX, gridY, towerType, `tower_${Date.now()}`, difficultyConfig);
+        newTower.totalInvestment = cost;
+        gameObjectsRef.current.towers.push(newTower);
+        
+        setTowerPlacementCounts(prev => ({
+            ...prev,
+            [towerType]: (prev[towerType] || 0) + 1
+        }));
+        
+        return { success: true };
+    }, [gold, canPlaceTower, getTowerCost, difficultyConfig]);
+    
+    const sellTower = useCallback((tower) => {
+        if (tower.isCentral) return;
+        
+        const refund = Math.floor(tower.totalInvestment * GAME_CONFIG.economy.sellMultiplier);
+        setGold(prev => prev + refund);
+        setStats(prev => ({ ...prev, towersSold: prev.towersSold + 1 }));
+        soundSystemRef.current.playSound('sell', 0.5);
+        
+        gameObjectsRef.current.towers = gameObjectsRef.current.towers.filter(t => t.id !== tower.id);
+        
+        setTowerPlacementCounts(prev => ({
+            ...prev,
+            [tower.type]: Math.max(0, (prev[tower.type] || 1) - 1)
+        }));
+        
+        if (gameStateRef.current.selectedTower === tower) {
+            gameStateRef.current.selectedTower = gameStateRef.current.centralTower;
+        }
+        
+        showNotification(`Sold for ${refund} gold`, '#ffaa00');
+    }, [showNotification]);
+    
+    const fireTower = useCallback((tower, target, currentTime) => {
+        if (!tower.canFire(currentTime) || !target) return;
+        
+        tower.fire(currentTime);
+        
+        if (tower.type === 'LASER') {
+            soundSystemRef.current.playSound('laser', 0.2);
+        } else {
+            soundSystemRef.current.playSound('shoot', 0.15);
+        }
+        
+        let shotCount = tower.multiShot;
+        if (gameStateRef.current.multiShotActive) {
+            shotCount = Math.max(shotCount, 5);
+        }
+        
+        const baseDamage = tower.damage * 
+                           (gameStateRef.current.rageActive ? 3 : 1) *
+                           (gameStateRef.current.damageBoostActive ? 2.5 : 1);
+        
+        let supportMultiplier = 1;
+        for (let otherTower of gameObjectsRef.current.towers) {
+            if (otherTower.isSupport && otherTower !== tower) {
+                const dist = distance(tower.gridX, tower.gridY, otherTower.gridX, otherTower.gridY);
+                if (dist <= otherTower.range) {
+                    supportMultiplier *= otherTower.buffMultiplier;
+                }
+            }
+        }
+        
+        const finalDamage = baseDamage * supportMultiplier;
+        
+        for (let i = 0; i < shotCount; i++) {
+            const projectile = new Projectile(tower, target, finalDamage, GAME_CONFIG.gridSize);
+            gameObjectsRef.current.projectiles.push(projectile);
+            setStats(prev => ({ ...prev, shotsFired: prev.shotsFired + 1 }));
+        }
+        
+        tower.rotation = angle(tower.gridX, tower.gridY, target.gridX, target.gridY);
+    }, []);
+    
+    // ============================================================================
+    // COLLISION HANDLERS
+    // ============================================================================
+    
+    const handleEnemyKilled = useCallback((enemy, currentTime) => {
+        enemy.alive = false;
+        
+        const event = gameStateRef.current.currentEvent;
+        let reward = enemy.reward;
+        if (event === 'TREASURE_WAVE') reward *= 2;
+        
+        setScore(prev => prev + Math.floor(reward * 10));
+        setGold(prev => prev + reward);
+        setEnemiesRemaining(prev => prev - 1);
+        setStats(prev => ({
+            ...prev,
+            enemiesKilled: prev.enemiesKilled + 1,
+            goldEarned: prev.goldEarned + reward
+        }));
+        
+        for (let i = 0; i < 20; i++) {
+            gameObjectsRef.current.particles.push(
+                new Particle(enemy.gridX, enemy.gridY, enemy.color, randomInRange(3, 8))
+            );
+        }
+        
+        let powerUpChance = 0.18;
+        if (event === 'TREASURE_WAVE') powerUpChance = 0.5;
+        
+        if (Math.random() < powerUpChance) {
+            const powerUpTypes = Object.keys(POWERUP_TYPES);
+            const type = event === 'TREASURE_WAVE' && Math.random() < 0.4 
+                ? 'MEGA_GOLD' 
+                : randomChoice(powerUpTypes);
+            gameObjectsRef.current.powerUps.push(new PowerUp(enemy.gridX, enemy.gridY, type));
+        }
+        
+        if (enemy.shouldSplit() && !enemy.hasSplit) {
+            enemy.split();
+            for (let i = 0; i < 2; i++) {
+                const newEnemy = new Enemy('FAST', wave, enemy.spawnSide, viewSize, difficultyConfig, GAME_CONFIG.gridSize);
+                newEnemy.gridX = enemy.gridX + randomInRange(-0.5, 0.5);
+                newEnemy.gridY = enemy.gridY + randomInRange(-0.5, 0.5);
+                newEnemy.health = enemy.maxHealth * 0.35;
+                newEnemy.maxHealth = newEnemy.health;
+                gameObjectsRef.current.enemies.push(newEnemy);
+                setEnemiesRemaining(prev => prev + 1);
+            }
+        }
+        
+        if (enemy.shouldSummon() && !enemy.necromancerSummoned) {
+            enemy.summon();
+            for (let i = 0; i < 2; i++) {
+                const newEnemy = new Enemy('BASIC', wave, enemy.spawnSide, viewSize, difficultyConfig, GAME_CONFIG.gridSize);
+                newEnemy.gridX = enemy.gridX + randomInRange(-0.5, 0.5);
+                newEnemy.gridY = enemy.gridY + randomInRange(-0.5, 0.5);
+                gameObjectsRef.current.enemies.push(newEnemy);
+                setEnemiesRemaining(prev => prev + 1);
+            }
+        }
+        
+        if (enemy.isTitan) {
+            soundSystemRef.current.playSound('explosion', 0.7);
+            const explosion = new Explosion(enemy.gridX, enemy.gridY, 2.5, enemy.maxHealth * 0.3);
+            gameObjectsRef.current.explosions.push(explosion);
+        }
+    }, [wave, viewSize, difficultyConfig]);
+    
+    const handleTowerDestroyed = useCallback((tower) => {
+        soundSystemRef.current.playSound('explosion', 0.6);
+        
+        const explosion = new Explosion(tower.gridX, tower.gridY, 2, 0);
+        gameObjectsRef.current.explosions.push(explosion);
+        
+        if (tower.isCentral) {
+            setGameState('gameOver');
+            if (score > highScore) {
+                setHighScore(score);
+            }
+        } else {
+            gameObjectsRef.current.towers = gameObjectsRef.current.towers.filter(t => t.id !== tower.id);
+            
+            setTowerPlacementCounts(prev => ({
+                ...prev,
+                [tower.type]: Math.max(0, (prev[tower.type] || 1) - 1)
+            }));
+            
+            if (gameStateRef.current.selectedTower === tower) {
+                gameStateRef.current.selectedTower = gameStateRef.current.centralTower;
+            }
+        }
+    }, [score, highScore]);
+    
+    const applyPowerUp = useCallback((powerUp, currentTime) => {
+        const data = powerUp.data;
+        
+        switch(data.effect) {
+            case 'health':
+                gameObjectsRef.current.towers.forEach(tower => tower.heal(data.value));
+                break;
+            case 'gold':
+                setGold(prev => prev + data.value);
+                break;
+            case 'damage':
+                gameStateRef.current.damageBoostActive = true;
+                gameStateRef.current.effectTimers.damage = currentTime + data.duration;
+                setActiveEffects(prev => [...prev.filter(e => e.type !== 'damage'), 
+                    { type: 'damage', endTime: currentTime + data.duration, name: 'Damage Boost' }]);
+                break;
+            case 'speed':
+                gameStateRef.current.speedBoostActive = true;
+                gameStateRef.current.effectTimers.speed = currentTime + data.duration;
+                setActiveEffects(prev => [...prev.filter(e => e.type !== 'speed'),
+                    { type: 'speed', endTime: currentTime + data.duration, name: 'Speed Boost' }]);
+                break;
+            case 'multishot':
+                gameStateRef.current.multiShotActive = true;
+                gameStateRef.current.effectTimers.multishot = currentTime + data.duration;
+                setActiveEffects(prev => [...prev.filter(e => e.type !== 'multishot'),
+                    { type: 'multishot', endTime: currentTime + data.duration, name: 'Multi Shot' }]);
+                break;
+        }
+    }, []);
+    
+    // ============================================================================
+    // ABILITIES
+    // ============================================================================
+    
+    const useAbility = useCallback((abilityName) => {
+        const currentTime = Date.now();
+        const ability = gameStateRef.current.abilities[abilityName];
+        const config = GAME_CONFIG.abilities[abilityName];
+        
+        if (!ability.ready || gold < config.cost) return;
+        
+        setGold(prev => prev - config.cost);
+        setStats(prev => ({ ...prev, goldSpent: prev.goldSpent + config.cost }));
+        ability.ready = false;
+        ability.lastUsed = currentTime;
+        soundSystemRef.current.playSound('ability', 0.6);
+        
+        setTimeout(() => { ability.ready = true; }, config.cooldown);
+        
+        switch(abilityName) {
+            case 'freeze':
+                gameObjectsRef.current.enemies.forEach(enemy => enemy.freeze(config.duration));
+                setActiveEffects(prev => [...prev.filter(e => e.type !== 'freeze'),
+                    { type: 'freeze', endTime: currentTime + config.duration, name: 'Freeze' }]);
+                break;
+            case 'nuke':
+                soundSystemRef.current.playSound('explosion', 0.8);
+                gameObjectsRef.current.enemies.forEach(enemy => {
+                    const killed = enemy.takeDamage(config.damage);
+                    if (killed) handleEnemyKilled(enemy, currentTime);
+                });
+                const centerGrid = viewSize / 2;
+                const nukeExplosion = new Explosion(centerGrid, centerGrid, viewSize * 0.4, config.damage);
+                gameObjectsRef.current.explosions.push(nukeExplosion);
+                break;
+            case 'shield':
+                gameStateRef.current.shieldActive = true;
+                gameStateRef.current.effectTimers.shield = currentTime + config.duration;
+                setActiveEffects(prev => [...prev.filter(e => e.type !== 'shield'),
+                    { type: 'shield', endTime: currentTime + config.duration, name: 'Shield' }]);
+                break;
+            case 'rage':
+                gameStateRef.current.rageActive = true;
+                gameStateRef.current.effectTimers.rage = currentTime + config.duration;
+                setActiveEffects(prev => [...prev.filter(e => e.type !== 'rage'),
+                    { type: 'rage', endTime: currentTime + config.duration, name: 'Rage Mode' }]);
+                break;
+            case 'repair':
+                gameObjectsRef.current.towers.forEach(tower => tower.heal(config.healAmount));
+                break;
+        }
+    }, [gold, handleEnemyKilled, viewSize]);
+    
+    // ============================================================================
+    // UPGRADES
+    // ============================================================================
+    
+    const upgradeTower = useCallback((upgradeType) => {
+        const tower = gameStateRef.current.selectedTower;
+        if (!tower) return;
+        
+        let cost;
+        let success = false;
+        
+        switch(upgradeType) {
+            case 'damage':
+                if (tower.isShield || tower.isSupport || tower.isGoldMine) return;
+                if (!tower.canUpgrade('damage')) {
+                    showNotification('Max damage upgrades reached!', '#ff6600');
+                    return;
+                }
+                cost = Math.floor(GAME_CONFIG.economy.upgradeBaseCost * Math.pow(1.5, tower.damageLevel));
+                if (gold >= cost) {
+                    setGold(prev => prev - cost);
+                    setStats(prev => ({ ...prev, goldSpent: prev.goldSpent + cost, towersUpgraded: prev.towersUpgraded + 1 }));
+                    tower.upgradeDamage();
+                    tower.totalInvestment += cost;
+                    success = true;
+                }
+                break;
+            case 'fireRate':
+                if (tower.isShield || tower.isSupport || tower.isGoldMine) return;
+                if (!tower.canUpgrade('fireRate')) {
+                    showNotification('Max fire rate upgrades reached!', '#ff6600');
+                    return;
+                }
+                cost = Math.floor(GAME_CONFIG.economy.upgradeBaseCost * Math.pow(1.5, tower.fireRateLevel));
+                if (gold >= cost) {
+                    setGold(prev => prev - cost);
+                    setStats(prev => ({ ...prev, goldSpent: prev.goldSpent + cost, towersUpgraded: prev.towersUpgraded + 1 }));
+                    tower.upgradeFireRate();
+                    tower.totalInvestment += cost;
+                    success = true;
+                }
+                break;
+            case 'range':
+                if (!tower.canUpgrade('range')) {
+                    showNotification('Max range upgrades reached!', '#ff6600');
+                    return;
+                }
+                if (tower.isCentral && tower.range >= tower.playRadius - 1) {
+                    showNotification('Expand play radius first!', '#ff6600');
+                    return;
+                }
+                cost = Math.floor(GAME_CONFIG.economy.upgradeBaseCost * Math.pow(1.5, tower.rangeLevel));
+                if (gold >= cost) {
+                    setGold(prev => prev - cost);
+                    setStats(prev => ({ ...prev, goldSpent: prev.goldSpent + cost, towersUpgraded: prev.towersUpgraded + 1 }));
+                    tower.upgradeRange();
+                    tower.totalInvestment += cost;
+                    success = true;
+                }
+                break;
+            case 'health':
+                if (!tower.canUpgrade('health')) {
+                    showNotification('Max health upgrades reached!', '#ff6600');
+                    return;
+                }
+                cost = Math.floor(GAME_CONFIG.economy.upgradeBaseCost * Math.pow(1.5, tower.healthLevel));
+                if (gold >= cost) {
+                    setGold(prev => prev - cost);
+                    setStats(prev => ({ ...prev, goldSpent: prev.goldSpent + cost, towersUpgraded: prev.towersUpgraded + 1 }));
+                    tower.upgradeHealth();
+                    tower.totalInvestment += cost;
+                    success = true;
+                }
+                break;
+            case 'playRadius':
+                if (!tower.isCentral) return;
+                cost = tower.getRadiusUpgradeCost();
+                if (gold >= cost) {
+                    const result = tower.upgradePlayRadius();
+                    if (result.success) {
+                        setGold(prev => prev - cost);
+                        setStats(prev => ({ ...prev, goldSpent: prev.goldSpent + cost, towersUpgraded: prev.towersUpgraded + 1 }));
+                        tower.totalInvestment += cost;
+                        
+                        const newViewSize = Math.min(
+                            GAME_CONFIG.maxViewSize,
+                            GAME_CONFIG.baseViewSize + (tower.radiusLevel - 1) * 2
+                        );
+                        setViewSize(newViewSize);
+                        
+                        success = true;
+                        showNotification('Base expanded!', '#00ff00');
+                    }
+                }
+                break;
+        }
+        
+        if (success) soundSystemRef.current.playSound('upgrade', 0.5);
+    }, [gold, showNotification]);
+    
+    // ============================================================================
+    // GAME LOOP
+    // ============================================================================
+    
+    const gameLoop = useCallback(() => {
+        if (gameState !== 'playing') return;
+        
+        const currentTime = Date.now();
+        const objects = gameObjectsRef.current;
+        const state = gameStateRef.current;
+        
+        // Auto-save check
+        if (currentTime - lastAutoSave > GAME_CONFIG.autoSaveInterval) {
+            saveGameState();
+        }
+        
+        // Update effects
+        setActiveEffects(prev => prev.filter(effect => {
+            if (currentTime >= effect.endTime) {
+                switch(effect.type) {
+                    case 'damage': state.damageBoostActive = false; break;
+                    case 'speed': state.speedBoostActive = false; break;
+                    case 'multishot': state.multiShotActive = false; break;
+                    case 'shield': state.shieldActive = false; break;
+                    case 'rage': state.rageActive = false; break;
+                }
+                return false;
+            }
+            return true;
+        }));
+        
+        // Gold mine generation
+        for (let tower of objects.towers) {
+            if (tower.isGoldMine) {
+                const goldGen = tower.generateGold(currentTime);
+                if (goldGen > 0) {
+                    setGold(prev => prev + goldGen);
+                    setStats(prev => ({ ...prev, goldEarned: prev.goldEarned + goldGen }));
+                }
+                tower.goldMinePulse = (tower.goldMinePulse + 0.03) % (Math.PI * 2);
+            }
+        }
+        
+        // Wave spawning
+        if (state.waveInProgress && state.enemiesSpawned < state.enemiesToSpawn) {
+            const timeSinceWaveStart = currentTime - state.waveStartTime;
+            const spawnInterval = Math.max(500, 1200 - (wave * 30));
+            const shouldHaveSpawned = Math.floor(timeSinceWaveStart / spawnInterval);
+            
+            if (shouldHaveSpawned > state.enemiesSpawned) {
+                spawnEnemy(wave, viewSize);
+                state.enemiesSpawned++;
+            }
+        }
+        
+        // Check wave complete
+        if (state.waveInProgress && state.enemiesSpawned >= state.enemiesToSpawn && 
+            objects.enemies.filter(e => e.alive).length === 0) {
+            state.waveInProgress = false;
+            state.waitingForWaveStart = true;
+            state.currentEvent = null;
+            setCurrentEvent(null);
+            setWaveReady(true);
+            setStats(prev => ({ ...prev, wavesCompleted: prev.wavesCompleted + 1 }));
+            const bonus = wave * 15;
+            setGold(prev => prev + bonus);
+            setScore(prev => prev + (wave * 50));
+        }
+        
+        // Update towers
+        for (let tower of objects.towers) {
+            if (tower.isShield) tower.shieldPulse = (tower.shieldPulse + 0.05) % (Math.PI * 2);
+            if (tower.isSupport) tower.supportPulse = (tower.supportPulse + 0.04) % (Math.PI * 2);
+            
+            if (!tower.isShield && !tower.isSupport && !tower.isGoldMine) {
+                const target = findTarget(tower, objects.enemies);
+                if (target) fireTower(tower, target, currentTime);
+            }
+        }
+        
+        // Update enemies
+        for (let enemy of objects.enemies) {
+            if (enemy.alive) enemy.update(objects.towers, currentTime, GAME_CONFIG.gridSize);
+        }
+        
+        // Update projectiles
+        for (let proj of objects.projectiles) {
+            if (proj.alive) proj.update();
+        }
+        
+        // Update particles
+        objects.particles = objects.particles.filter(p => {
+            p.update();
+            return p.isAlive();
+        });
+        
+        // Update power-ups
+        for (let powerUp of objects.powerUps) {
+            powerUp.update(currentTime);
+        }
+        objects.powerUps = objects.powerUps.filter(p => p.alive);
+        
+        // Update explosions
+        objects.explosions = objects.explosions.filter(e => {
+            e.update();
+            return e.isAlive();
+        });
+        
+        // Collision - projectiles
+        for (let proj of objects.projectiles) {
+            if (!proj.alive) continue;
+            for (let enemy of objects.enemies) {
+                if (!enemy.alive || proj.hitEnemies.has(enemy.id)) continue;
+                const dist = distance(proj.gridX, proj.gridY, enemy.gridX, enemy.gridY);
+                if (dist < 0.6) {
+                    const killed = enemy.takeDamage(proj.damage);
+                    proj.hitEnemies.add(enemy.id);
+                    
+                    if (killed) soundSystemRef.current.playSound('hit', 0.3);
+                    setStats(prev => ({ ...prev, totalDamageDealt: prev.totalDamageDealt + proj.damage }));
+                    
+                    if (proj.slowEffect > 0) enemy.applySlow(proj.slowEffect, proj.slowDuration, currentTime);
+                    
+                    for (let i = 0; i < 8; i++) {
+                        objects.particles.push(new Particle(enemy.gridX, enemy.gridY, enemy.color, randomInRange(3, 6)));
+                    }
+                    
+                    if (killed) handleEnemyKilled(enemy, currentTime);
+                    
+                    if (proj.explosive) {
+                        soundSystemRef.current.playSound('explosion', 0.4);
+                        const explosion = new Explosion(proj.gridX, proj.gridY, proj.explosionRadius, proj.damage * 0.6);
+                        objects.explosions.push(explosion);
+                    }
+                    
+                    if (!proj.piercing) proj.alive = false;
+                    break;
+                }
+            }
+        }
+        
+        // Collision - explosions
+        for (let explosion of objects.explosions) {
+            if (!explosion.hasDealtDamage && explosion.radius >= explosion.maxRadius * 0.6) {
+                explosion.hasDealtDamage = true;
+                for (let enemy of objects.enemies) {
+                    if (!enemy.alive) continue;
+                    const dist = distance(explosion.gridX, explosion.gridY, enemy.gridX, enemy.gridY);
+                    if (dist <= explosion.maxRadius) {
+                        const killed = enemy.takeDamage(explosion.damage);
+                        if (killed) handleEnemyKilled(enemy, currentTime);
+                    }
+                }
+                
+                // Explosion damage to towers (from Titan)
+                if (explosion.damage > 100) {
+                    for (let tower of objects.towers) {
+                        const dist = distance(explosion.gridX, explosion.gridY, tower.gridX, tower.gridY);
+                        if (dist <= explosion.maxRadius) {
+                            const destroyed = tower.takeDamage(explosion.damage * 0.5);
+                            if (destroyed) handleTowerDestroyed(tower);
+                        }
+                    }
+                }
+            }
+        }
+        
+        // Collision - enemies vs towers
+        for (let enemy of objects.enemies) {
+            if (!enemy.alive) continue;
+            for (let tower of objects.towers) {
+                const dist = distance(enemy.gridX, enemy.gridY, tower.gridX, tower.gridY);
+                if (dist < 0.6) {
+                    let damage = enemy.getDamage();
+                    
+                    for (let shieldTower of objects.towers) {
+                        if (shieldTower.isShield) {
+                            const shieldDist = distance(tower.gridX, tower.gridY, shieldTower.gridX, shieldTower.gridY);
+                            if (shieldDist <= shieldTower.range) {
+                                damage *= (1 - shieldTower.shieldStrength);
+                            }
+                        }
+                    }
+                    
+                    if (state.shieldActive) damage *= 0.4;
+                    soundSystemRef.current.playSound('damage', 0.5);
+                    
+                    const towerDestroyed = tower.takeDamage(damage);
+                    enemy.alive = false;
+                    
+                    for (let i = 0; i < 15; i++) {
+                        objects.particles.push(new Particle(tower.gridX, tower.gridY, '#ff0000', randomInRange(4, 7)));
+                    }
+                    
+                    if (towerDestroyed) handleTowerDestroyed(tower);
+                }
+            }
+        }
+        
+        // Collision - power-ups
+        for (let powerUp of objects.powerUps) {
+            if (!powerUp.alive) continue;
+            
+            for (let tower of objects.towers) {
+                const dist = distance(powerUp.gridX, powerUp.gridY, tower.gridX, tower.gridY);
+                if (dist < 1.2) {
+                    applyPowerUp(powerUp, currentTime);
+                    powerUp.alive = false;
+                    soundSystemRef.current.playSound('powerup', 0.5);
+                    setStats(prev => ({ ...prev, powerUpsCollected: prev.powerUpsCollected + 1 }));
+                    
+                    for (let i = 0; i < 15; i++) {
+                        objects.particles.push(new Particle(powerUp.gridX, powerUp.gridY, powerUp.data.color, randomInRange(3, 6)));
+                    }
+                    break;
+                }
+            }
+        }
+        
+        // Clean up
+        objects.enemies = objects.enemies.filter(e => e.alive);
+        objects.projectiles = objects.projectiles.filter(p => p.alive);
+        
+        // Update accuracy
+        if (stats.shotsFired > 0) {
+            const hits = Math.min(stats.enemiesKilled, stats.shotsFired);
+            const accuracy = Math.floor((hits / stats.shotsFired) * 100);
+            setStats(prev => ({ ...prev, accuracy }));
+        }
+    }, [gameState, wave, stats.shotsFired, stats.enemiesKilled, lastAutoSave, viewSize,
+        spawnEnemy, findTarget, fireTower, handleEnemyKilled, handleTowerDestroyed, 
+        applyPowerUp, saveGameState]);
+    
+    // ============================================================================
+    // RENDERING
+    // ============================================================================
+    
+    const render = useCallback(() => {
+        const canvas = canvasRef.current;
+        if (!canvas) return;
+        
+        const ctx = canvas.getContext('2d');
+        const objects = gameObjectsRef.current;
+        const currentTime = Date.now();
+        const centralTower = gameStateRef.current.centralTower;
+        const selectedTower = gameStateRef.current.selectedTower;
+        
+        const canvasWidth = canvas.width;
+        const canvasHeight = canvas.height;
+        const cellSize = Math.min(canvasWidth, canvasHeight) / viewSize;
+        const offsetX = (canvasWidth - cellSize * viewSize) / 2;
+        const offsetY = (canvasHeight - cellSize * viewSize) / 2;
+        
+        // Background
+        const gradient = ctx.createRadialGradient(
+            canvasWidth / 2, canvasHeight / 2, 0,
+            canvasWidth / 2, canvasHeight / 2, Math.max(canvasWidth, canvasHeight) / 2
+        );
+        gradient.addColorStop(0, '#1a1a2e');
+        gradient.addColorStop(1, '#0f0f1e');
+        ctx.fillStyle = gradient;
+        ctx.fillRect(0, 0, canvasWidth, canvasHeight);
+        
+        // Grid
+        ctx.strokeStyle = '#16213e';
+        ctx.lineWidth = 1;
+        for (let x = 0; x <= viewSize; x++) {
+            ctx.beginPath();
+            ctx.moveTo(offsetX + x * cellSize, offsetY);
+            ctx.lineTo(offsetX + x * cellSize, offsetY + viewSize * cellSize);
+            ctx.stroke();
+        }
+        for (let y = 0; y <= viewSize; y++) {
+            ctx.beginPath();
+            ctx.moveTo(offsetX, offsetY + y * cellSize);
+            ctx.lineTo(offsetX + viewSize * cellSize, offsetY + y * cellSize);
+            ctx.stroke();
+        }
+        
+        // Central tower play radius
+        if (centralTower) {
+            const centerPos = gridToWorld(centralTower.gridX, centralTower.gridY, GAME_CONFIG.gridSize, viewSize, canvasWidth, canvasHeight);
+            ctx.strokeStyle = 'rgba(100, 150, 255, 0.4)';
+            ctx.lineWidth = 3;
+            ctx.setLineDash([10, 10]);
+            ctx.beginPath();
+            ctx.arc(centerPos.x, centerPos.y, centralTower.playRadius * cellSize, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.setLineDash([]);
+            
+            const playRadiusGradient = ctx.createRadialGradient(
+                centerPos.x, centerPos.y, 0,
+                centerPos.x, centerPos.y, centralTower.playRadius * cellSize
+            );
+            playRadiusGradient.addColorStop(0, 'rgba(100, 150, 255, 0.05)');
+            playRadiusGradient.addColorStop(0.8, 'rgba(100, 150, 255, 0.1)');
+            playRadiusGradient.addColorStop(1, 'rgba(100, 150, 255, 0)');
+            ctx.fillStyle = playRadiusGradient;
+            ctx.beginPath();
+            ctx.arc(centerPos.x, centerPos.y, centralTower.playRadius * cellSize, 0, Math.PI * 2);
+            ctx.fill();
+        }
+        
+        // Selected tower range
+        if (selectedTower && !selectedTower.isGoldMine) {
+            const selPos = gridToWorld(selectedTower.gridX, selectedTower.gridY, GAME_CONFIG.gridSize, viewSize, canvasWidth, canvasHeight);
+            ctx.strokeStyle = selectedTower.isCentral ? 'rgba(255, 215, 0, 0.25)' : 'rgba(100, 200, 255, 0.25)';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.arc(selPos.x, selPos.y, selectedTower.range * cellSize, 0, Math.PI * 2);
+            ctx.stroke();
+        }
+        
+        // Shield tower effects
+        for (let tower of objects.towers) {
+            const towerPos = gridToWorld(tower.gridX, tower.gridY, GAME_CONFIG.gridSize, viewSize, canvasWidth, canvasHeight);
+            
+            if (tower.isShield) {
+                const pulse = Math.sin(tower.shieldPulse) * 0.2 + 0.8;
+                ctx.strokeStyle = `rgba(52, 152, 219, ${0.3 * pulse})`;
+                ctx.lineWidth = 2;
+                ctx.beginPath();
+                ctx.arc(towerPos.x, towerPos.y, tower.range * cellSize * pulse, 0, Math.PI * 2);
+                ctx.stroke();
+                
+                for (let i = 0; i < 8; i++) {
+                    const ang = (i / 8) * Math.PI * 2 + tower.shieldPulse;
+                    const radius = tower.range * cellSize * 0.9;
+                    const px = towerPos.x + Math.cos(ang) * radius;
+                    const py = towerPos.y + Math.sin(ang) * radius;
+                    ctx.fillStyle = `rgba(52, 152, 219, ${0.5 * pulse})`;
+                    ctx.beginPath();
+                    ctx.arc(px, py, 3, 0, Math.PI * 2);
+                    ctx.fill();
+                }
+            }
+            
+            if (tower.isSupport) {
+                const pulse = Math.sin(tower.supportPulse) * 0.2 + 0.8;
+                const supportGradient = ctx.createRadialGradient(
+                    towerPos.x, towerPos.y, 0, towerPos.x, towerPos.y, tower.range * cellSize
+                );
+                supportGradient.addColorStop(0, `rgba(243, 156, 18, ${0.2 * pulse})`);
+                supportGradient.addColorStop(0.5, `rgba(243, 156, 18, ${0.1 * pulse})`);
+                supportGradient.addColorStop(1, 'rgba(243, 156, 18, 0)');
+                ctx.fillStyle = supportGradient;
+                ctx.beginPath();
+                ctx.arc(towerPos.x, towerPos.y, tower.range * cellSize, 0, Math.PI * 2);
+                ctx.fill();
+            }
+            
+            if (tower.isGoldMine) {
+                const pulse = Math.sin(tower.goldMinePulse) * 0.3 + 0.7;
+                ctx.save();
+                ctx.globalAlpha = 0.4 * pulse;
+                ctx.strokeStyle = '#ffd700';
+                ctx.lineWidth = 2;
+                ctx.beginPath();
+                ctx.arc(towerPos.x, towerPos.y, cellSize * 0.8 * pulse, 0, Math.PI * 2);
+                ctx.stroke();
+                ctx.restore();
+            }
+        }
+        
+        // Particles
+        for (let particle of objects.particles) {
+            const pPos = gridToWorld(particle.gridX, particle.gridY, GAME_CONFIG.gridSize, viewSize, canvasWidth, canvasHeight);
+            const alpha = particle.life / particle.maxLife;
+            ctx.globalAlpha = alpha;
+            ctx.fillStyle = particle.color;
+            ctx.beginPath();
+            ctx.arc(pPos.x, pPos.y, particle.size * cellSize * 0.1, 0, Math.PI * 2);
+            ctx.fill();
+        }
+        ctx.globalAlpha = 1;
+        
+        // Explosions
+        for (let explosion of objects.explosions) {
+            const expPos = gridToWorld(explosion.gridX, explosion.gridY, GAME_CONFIG.gridSize, viewSize, canvasWidth, canvasHeight);
+            const alpha = explosion.life / explosion.maxLife;
+            ctx.save();
+            ctx.globalAlpha = alpha * 0.8;
+            
+            for (let i = 0; i < 3; i++) {
+                const r = explosion.radius * cellSize - (i * 10);
+                if (r > 0) {
+                    const expGradient = ctx.createRadialGradient(expPos.x, expPos.y, 0, expPos.x, expPos.y, r);
+                    expGradient.addColorStop(0, 'rgba(255, 255, 100, 0.8)');
+                    expGradient.addColorStop(0.4, 'rgba(255, 100, 0, 0.6)');
+                    expGradient.addColorStop(0.7, 'rgba(255, 0, 0, 0.4)');
+                    expGradient.addColorStop(1, 'rgba(100, 0, 0, 0)');
+                    ctx.fillStyle = expGradient;
+                    ctx.beginPath();
+                    ctx.arc(expPos.x, expPos.y, r, 0, Math.PI * 2);
+                    ctx.fill();
+                }
+            }
+            
+            ctx.strokeStyle = '#ff6600';
+            ctx.lineWidth = 3;
+            ctx.beginPath();
+            ctx.arc(expPos.x, expPos.y, explosion.radius * cellSize, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.restore();
+        }
+        
+        // Power-ups
+        for (let powerUp of objects.powerUps) {
+            const bob = Math.sin((currentTime * 0.003) + powerUp.bobOffset) * cellSize * 0.12;
+            const pulse = 1 + Math.sin(currentTime * 0.01) * 0.1;
+            const puPos = gridToWorld(powerUp.gridX, powerUp.gridY, GAME_CONFIG.gridSize, viewSize, canvasWidth, canvasHeight);
+            
+            ctx.save();
+            ctx.globalAlpha = 0.6;
+            const pwGradient = ctx.createRadialGradient(puPos.x, puPos.y + bob, 0, puPos.x, puPos.y + bob, powerUp.size * cellSize * 2);
+            pwGradient.addColorStop(0, powerUp.data.color);
+            pwGradient.addColorStop(1, 'rgba(0, 0, 0, 0)');
+            ctx.fillStyle = pwGradient;
+            ctx.beginPath();
+            ctx.arc(puPos.x, puPos.y + bob, powerUp.size * cellSize * 2, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
+            
+            ctx.fillStyle = powerUp.data.color;
+            ctx.beginPath();
+            ctx.arc(puPos.x, puPos.y + bob, powerUp.size * cellSize * pulse, 0, Math.PI * 2);
+            ctx.fill();
+            
+            ctx.strokeStyle = '#fff';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.arc(puPos.x, puPos.y + bob, powerUp.size * cellSize * pulse, 0, Math.PI * 2);
+            ctx.stroke();
+            
+            ctx.fillStyle = '#fff';
+            ctx.font = `bold ${Math.max(12, cellSize * 0.3)}px Arial`;
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(powerUp.data.icon, puPos.x, puPos.y + bob);
+        }
+        
+        // Enemies
+        for (let enemy of objects.enemies) {
+            if (!enemy.alive) continue;
+            
+            const enemyPos = gridToWorld(enemy.gridX, enemy.gridY, GAME_CONFIG.gridSize, viewSize, canvasWidth, canvasHeight);
+            const enemySize = enemy.size * cellSize * 0.02;
+            
+            const flashEffect = enemy.hitFlash > 0;
+            if (enemy.isGhost) {
+                ctx.globalAlpha = 0.3 + Math.sin(enemy.ghostPhase) * 0.3;
+            }
+            
+            ctx.fillStyle = flashEffect ? '#ffffff' : enemy.color;
+            ctx.beginPath();
+            
+            if (enemy.isFlying) {
+                ctx.arc(enemyPos.x, enemyPos.y - cellSize * 0.16, enemySize * 0.5, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.globalAlpha = 0.6;
+                ctx.beginPath();
+                ctx.ellipse(enemyPos.x - enemySize * 0.6, enemyPos.y - cellSize * 0.1, enemySize * 0.9, enemySize * 0.35, -0.3, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.beginPath();
+                ctx.ellipse(enemyPos.x + enemySize * 0.6, enemyPos.y - cellSize * 0.1, enemySize * 0.9, enemySize * 0.35, 0.3, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.globalAlpha = 1;
+            } else {
+                ctx.rect(enemyPos.x - enemySize / 2, enemyPos.y - enemySize / 2, enemySize, enemySize);
+                ctx.fill();
+                
+                if (enemy.hasArmor) {
+                    ctx.fillStyle = '#444';
+                    ctx.fillRect(enemyPos.x - enemySize / 3, enemyPos.y - enemySize / 2, enemySize / 6, enemySize);
+                    ctx.fillRect(enemyPos.x + enemySize / 6, enemyPos.y - enemySize / 2, enemySize / 6, enemySize);
+                }
+            }
+            ctx.globalAlpha = 1;
+            
+            if (enemy.hasShield && enemy.shieldHealth > 0) {
+                ctx.strokeStyle = '#88f';
+                ctx.lineWidth = 2;
+                ctx.beginPath();
+                ctx.arc(enemyPos.x, enemyPos.y, enemySize * 0.75, 0, Math.PI * 2);
+                ctx.stroke();
+            }
+            
+            const healthBarWidth = enemySize * 1.2;
+            const healthBarHeight = Math.max(3, cellSize * 0.1);
+            const healthPercent = enemy.health / enemy.maxHealth;
+            
+            ctx.fillStyle = '#222';
+            ctx.fillRect(enemyPos.x - healthBarWidth / 2, enemyPos.y - enemySize / 2 - cellSize * 0.24, healthBarWidth, healthBarHeight);
+            ctx.fillStyle = healthPercent > 0.5 ? '#0f0' : healthPercent > 0.25 ? '#fa0' : '#f00';
+            ctx.fillRect(enemyPos.x - healthBarWidth / 2, enemyPos.y - enemySize / 2 - cellSize * 0.24, healthBarWidth * healthPercent, healthBarHeight);
+            
+            if (enemy.freezeTime > currentTime) {
+                ctx.strokeStyle = '#0ff';
+                ctx.lineWidth = 2;
+                ctx.setLineDash([5, 5]);
+                ctx.strokeRect(enemyPos.x - enemySize / 2, enemyPos.y - enemySize / 2, enemySize, enemySize);
+                ctx.setLineDash([]);
+            }
+            
+            if (currentTime < enemy.slowedUntil) {
+                ctx.strokeStyle = '#0cf';
+                ctx.lineWidth = 1;
+                ctx.beginPath();
+                for (let i = 0; i < 4; i++) {
+                    const ang = (i / 4) * Math.PI * 2 + (currentTime * 0.01);
+                    const r = enemySize * 0.6;
+                    ctx.moveTo(enemyPos.x, enemyPos.y);
+                    ctx.lineTo(enemyPos.x + Math.cos(ang) * r, enemyPos.y + Math.sin(ang) * r);
+                }
+                ctx.stroke();
+            }
+            
+            if (enemy.isBoss || enemy.isTitan) {
+                ctx.fillStyle = '#ffd700';
+                ctx.font = `bold ${Math.max(16, cellSize * 0.5)}px Arial`;
+                ctx.textAlign = 'center';
+                ctx.fillText('👑', enemyPos.x, enemyPos.y - enemySize / 2 - cellSize * 0.4);
+            }
+            
+            if (enemy.canRegen) {
+                ctx.fillStyle = '#0f8';
+                ctx.font = `${Math.max(10, cellSize * 0.28)}px Arial`;
+                ctx.textAlign = 'center';
+                ctx.fillText('♥', enemyPos.x + enemySize / 2 + cellSize * 0.1, enemyPos.y);
+            }
+        }
+        
+        // Projectiles
+        for (let proj of objects.projectiles) {
+            const projPos = gridToWorld(proj.gridX, proj.gridY, GAME_CONFIG.gridSize, viewSize, canvasWidth, canvasHeight);
+            
+            if (proj.towerType === 'LASER') {
+                ctx.save();
+                ctx.shadowBlur = 15;
+                ctx.shadowColor = proj.color;
+                ctx.strokeStyle = proj.color;
+                ctx.lineWidth = 3;
+                ctx.beginPath();
+                ctx.moveTo(projPos.x, projPos.y);
+                ctx.lineTo(projPos.x - Math.cos(proj.angle) * cellSize * 0.4, projPos.y - Math.sin(proj.angle) * cellSize * 0.4);
+                ctx.stroke();
+                ctx.restore();
+            }
+            
+            ctx.fillStyle = proj.color;
+            ctx.beginPath();
+            ctx.arc(projPos.x, projPos.y, (proj.piercing ? 6 : 4) * cellSize * 0.02, 0, Math.PI * 2);
+            ctx.fill();
+            
+            ctx.globalAlpha = 0.4;
+            ctx.beginPath();
+            ctx.arc(projPos.x - Math.cos(proj.angle) * cellSize * 0.2, 
+                   projPos.y - Math.sin(proj.angle) * cellSize * 0.2, 
+                   3 * cellSize * 0.02, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.globalAlpha = 1;
+            
+            if (proj.piercing) {
+                ctx.strokeStyle = '#f0f';
+                ctx.lineWidth = 2;
+                ctx.beginPath();
+                ctx.arc(projPos.x, projPos.y, 8 * cellSize * 0.02, 0, Math.PI * 2);
+                ctx.stroke();
+            }
+            
+            if (proj.explosive) {
+                ctx.strokeStyle = '#f90';
+                ctx.lineWidth = 1;
+                ctx.setLineDash([2, 2]);
+                ctx.beginPath();
+                ctx.arc(projPos.x, projPos.y, 6 * cellSize * 0.02, 0, Math.PI * 2);
+                ctx.stroke();
+                ctx.setLineDash([]);
+            }
+        }
+        
+        // Towers
+        for (let tower of objects.towers) {
+            const selected = selectedTower === tower;
+            const towerPos = gridToWorld(tower.gridX, tower.gridY, GAME_CONFIG.gridSize, viewSize, canvasWidth, canvasHeight);
+            const scaledSize = tower.size * cellSize * 0.02;
+            
+            ctx.fillStyle = 'rgba(0, 0, 0, 0.3)';
+            ctx.beginPath();
+            ctx.ellipse(towerPos.x + 3, towerPos.y + scaledSize / 2 + 3, scaledSize / 2, scaledSize / 6, 0, 0, Math.PI * 2);
+            ctx.fill();
+            
+            const towerGradient = ctx.createRadialGradient(
+                towerPos.x, towerPos.y - scaledSize / 4, scaledSize / 4,
+                towerPos.x, towerPos.y, scaledSize / 2
+            );
+            towerGradient.addColorStop(0, tower.color);
+            towerGradient.addColorStop(1, tower.color + '88');
+            ctx.fillStyle = towerGradient;
+            ctx.beginPath();
+            
+            if (tower.isShield) {
+                ctx.arc(towerPos.x, towerPos.y, scaledSize / 2, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.fillStyle = '#fff';
+                ctx.beginPath();
+                ctx.moveTo(towerPos.x, towerPos.y - scaledSize / 3);
+                ctx.lineTo(towerPos.x - scaledSize / 4, towerPos.y + scaledSize / 4);
+                ctx.lineTo(towerPos.x + scaledSize / 4, towerPos.y + scaledSize / 4);
+                ctx.closePath();
+                ctx.fill();
+            } else if (tower.isSupport) {
+                ctx.arc(towerPos.x, towerPos.y, scaledSize / 2, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.fillStyle = '#fff';
+                ctx.font = `bold ${Math.max(14, cellSize * 0.4)}px Arial`;
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.fillText('+', towerPos.x, towerPos.y);
+            } else if (tower.isGoldMine) {
+                ctx.arc(towerPos.x, towerPos.y, scaledSize / 2, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.fillStyle = '#000';
+                ctx.font = `bold ${Math.max(16, cellSize * 0.5)}px Arial`;
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.fillText('$', towerPos.x, towerPos.y);
+            } else {
+                ctx.rect(towerPos.x - scaledSize / 2, towerPos.y - scaledSize / 2, scaledSize, scaledSize);
+                ctx.fill();
+                ctx.fillStyle = 'rgba(0, 0, 0, 0.3)';
+                ctx.fillRect(towerPos.x - scaledSize / 4, towerPos.y - scaledSize / 2, scaledSize / 8, scaledSize);
+                ctx.fillRect(towerPos.x + scaledSize / 8, towerPos.y - scaledSize / 2, scaledSize / 8, scaledSize);
+            }
+            
+            if (selected) {
+                ctx.strokeStyle = '#ffd700';
+                ctx.lineWidth = 3;
+                ctx.shadowBlur = 10;
+                ctx.shadowColor = '#ffd700';
+                ctx.strokeRect(towerPos.x - scaledSize / 2 - 4, towerPos.y - scaledSize / 2 - 4, scaledSize + 8, scaledSize + 8);
+                ctx.shadowBlur = 0;
+            }
+            
+            if (!tower.isShield && !tower.isSupport && !tower.isGoldMine) {
+                const target = findTarget(tower, objects.enemies);
+                if (target) tower.rotation = angle(tower.gridX, tower.gridY, target.gridX, target.gridY);
+                
+                ctx.save();
+                ctx.translate(towerPos.x, towerPos.y);
+                ctx.rotate(tower.rotation);
+                ctx.fillStyle = '#333';
+                ctx.fillRect(-5 * cellSize * 0.02, -12 * cellSize * 0.02, 35 * cellSize * 0.02, 24 * cellSize * 0.02);
+                ctx.fillStyle = '#555';
+                ctx.fillRect(25 * cellSize * 0.02, -8 * cellSize * 0.02, 10 * cellSize * 0.02, 16 * cellSize * 0.02);
+                
+                if (currentTime - tower.lastFire < 100) {
+                    ctx.fillStyle = '#ff0';
+                    ctx.beginPath();
+                    ctx.arc(35 * cellSize * 0.02, 0, 8 * cellSize * 0.02, 0, Math.PI * 2);
+                    ctx.fill();
+                }
+                ctx.restore();
+            }
+            
+            const healthBarWidth = scaledSize * 1.1;
+            const healthBarHeight = Math.max(4, cellSize * 0.12);
+            const healthPercent = tower.health / tower.maxHealth;
+            
+            ctx.fillStyle = '#222';
+            ctx.fillRect(towerPos.x - healthBarWidth / 2, towerPos.y - scaledSize / 2 - cellSize * 0.3, healthBarWidth, healthBarHeight);
+            ctx.fillStyle = healthPercent > 0.5 ? '#0f0' : healthPercent > 0.25 ? '#fa0' : '#f00';
+            ctx.fillRect(towerPos.x - healthBarWidth / 2, towerPos.y - scaledSize / 2 - cellSize * 0.3, healthBarWidth * healthPercent, healthBarHeight);
+            
+            if (!tower.isCentral) {
+                ctx.fillStyle = '#ffd700';
+                ctx.font = `bold ${Math.max(10, cellSize * 0.24)}px Arial`;
+                ctx.textAlign = 'center';
+                ctx.fillText(`L${Math.max(tower.damageLevel, tower.fireRateLevel, tower.rangeLevel)}`, 
+                            towerPos.x, towerPos.y + scaledSize / 2 + cellSize * 0.3);
+            }
+            
+            if (gameStateRef.current.shieldActive) {
+                const shieldRadius = scaledSize * 0.9;
+                ctx.strokeStyle = `rgba(100, 200, 255, ${0.5 + Math.sin(currentTime * 0.01) * 0.3})`;
+                ctx.lineWidth = 3;
+                ctx.beginPath();
+                ctx.arc(towerPos.x, towerPos.y, shieldRadius, 0, Math.PI * 2);
+                ctx.stroke();
+            }
+            
+            if (gameStateRef.current.rageActive) {
+                ctx.strokeStyle = '#f00';
+                ctx.lineWidth = 2;
+                ctx.setLineDash([5, 5]);
+                ctx.beginPath();
+                ctx.arc(towerPos.x, towerPos.y, scaledSize * 0.8, 0, Math.PI * 2);
+                ctx.stroke();
+                ctx.setLineDash([]);
+            }
+        }
+        
+        // Placement preview
+        if (placementMode && gameState === 'playing') {
+            // Draw grid highlights
+            for (let gx = 0; gx < viewSize; gx++) {
+                for (let gy = 0; gy < viewSize; gy++) {
+                    const canPlace = canPlaceTower(gx, gy, placementMode);
+                    if (canPlace) {
+                        const cellPos = gridToWorld(gx, gy, GAME_CONFIG.gridSize, viewSize, canvasWidth, canvasHeight);
+                        ctx.fillStyle = 'rgba(0, 255, 0, 0.1)';
+                        ctx.fillRect(cellPos.x - cellSize / 2, cellPos.y - cellSize / 2, cellSize, cellSize);
+                    }
+                }
+            }
+        }
+    }, [gameState, viewSize, placementMode, findTarget, canPlaceTower]);
+    
+    // ============================================================================
+    // EVENT HANDLERS
+    // ============================================================================
+    
+    const handleCanvasClick = useCallback((e) => {
+        if (gameState !== 'playing') return;
+        
+        const canvas = canvasRef.current;
+        const rect = canvas.getBoundingClientRect();
+        const x = e.clientX - rect.left;
+        const y = e.clientY - rect.top;
+        
+        const gridPos = worldToGrid(x, y, GAME_CONFIG.gridSize, viewSize, canvas.width, canvas.height);
+        
+        if (placementMode) {
+            const result = placeTower(gridPos.gridX, gridPos.gridY, placementMode);
+            if (result.success) {
+                // Don't clear placement mode - keep it active
+                // setPlacementMode(null);
+            } else {
+                if (result.reason === 'Not enough gold') {
+                    showNotification('Not enough gold!', '#ff0000');
+                } else if (result.reason === 'Invalid placement') {
+                    showNotification('Cannot place here!', '#ff6600');
+                }
+            }
+            return;
+        }
+        
+        let clickedTower = null;
+        for (let tower of gameObjectsRef.current.towers) {
+            if (tower.gridX === gridPos.gridX && tower.gridY === gridPos.gridY) {
+                clickedTower = tower;
+                break;
+            }
+        }
+        
+        if (clickedTower) {
+            gameStateRef.current.selectedTower = clickedTower;
+        }
+    }, [gameState, placementMode, placeTower, viewSize, canPlaceTower, showNotification]);
+    
+    const handleKeyPress = useCallback((e) => {
+        if (gameState !== 'playing') return;
+        
+        switch(e.key.toLowerCase()) {
+            case 'p':
+                setGameState('paused');
+                break;
+            case '1':
+                useAbility('freeze');
+                break;
+            case '2':
+                useAbility('nuke');
+                break;
+            case '3':
+                useAbility('shield');
+                break;
+            case '4':
+                useAbility('rage');
+                break;
+            case '5':
+                useAbility('repair');
+                break;
+            case 'escape':
+                setPlacementMode(null);
+                break;
+            case 'g':
+                setShowGuidebook(prev => !prev);
+                break;
+        }
+    }, [gameState, useAbility]);
+    
+    // ============================================================================
+    // EFFECTS
+    // ============================================================================
+    
+    useEffect(() => {
+        if (gameState === 'playing') {
+            const interval = setInterval(gameLoop, 1000 / GAME_CONFIG.fps);
+            return () => clearInterval(interval);
+        }
+    }, [gameState, gameLoop]);
+    
+    useEffect(() => {
+        if (gameState === 'playing') {
+            const interval = setInterval(render, 1000 / GAME_CONFIG.fps);
+            return () => clearInterval(interval);
+        }
+    }, [gameState, render]);
+    
+    useEffect(() => {
+        window.addEventListener('keydown', handleKeyPress);
+        return () => window.removeEventListener('keydown', handleKeyPress);
+    }, [handleKeyPress]);
+    
+    useEffect(() => {
+        if (gameState === 'menu') {
+            const saved = loadGame();
+            if (saved) {
+                // Save exists, show option to load
+            }
+        }
+    }, [gameState]);
+    
+    // ============================================================================
+    // UI RENDER FUNCTIONS
+    // ============================================================================
+    
+    const renderMenu = () => {
+        const hasSave = loadGame() !== null;
+        
+        return (
+            <div className="fixed inset-0 flex items-center justify-center bg-gradient-to-b from-gray-900 to-black overflow-auto">
+                <div className="text-center max-w-4xl px-8 py-8">
+                    <h1 className="text-7xl font-bold text-transparent bg-clip-text bg-gradient-to-r from-yellow-400 via-orange-500 to-red-500 mb-4">
+                        TOWER DEFENSE ULTIMATE
+                    </h1>
+                    <p className="text-2xl text-gray-300 mb-8">Enhanced Edition v2.0</p>
+                    
+                    <div className="mb-8">
+                        <label className="text-xl text-gray-300 mr-4">Difficulty:</label>
+                        <select
+                            value={difficulty}
+                            onChange={(e) => setDifficulty(e.target.value)}
+                            className="px-4 py-2 bg-gray-800 text-white rounded-lg text-xl"
+                        >
+                            {Object.entries(GAME_CONFIG.difficulties).map(([key, data]) => (
+                                <option key={key} value={key}>{data.name}</option>
+                            ))}
+                        </select>
+                    </div>
+                    
+                    <div className="flex gap-4 justify-center mb-4">
+                        <button
+                            onClick={() => {
+                                initGame(difficulty);
+                                setGameState('playing');
+                            }}
+                            className="px-12 py-5 bg-gradient-to-r from-green-500 to-green-600 hover:from-green-600 hover:to-green-700 text-white text-3xl font-bold rounded-xl shadow-2xl transform hover:scale-105 transition-all"
+                        >
+                            NEW GAME
+                        </button>
+                        
+                        {hasSave && (
+                            <button
+                                onClick={() => loadGameState()}
+                                className="px-12 py-5 bg-gradient-to-r from-blue-500 to-blue-600 hover:from-blue-600 hover:to-blue-700 text-white text-3xl font-bold rounded-xl shadow-2xl transform hover:scale-105 transition-all"
+                            >
+                                LOAD GAME
+                            </button>
+                        )}
+                    </div>
+                    
+                    {hasSave && (
+                        <button
+                            onClick={() => {
+                                if (confirm('Delete saved game?')) {
+                                    deleteSave();
+                                    showNotification('Save deleted', '#ff6600');
+                                }
+                            }}
+                            className="px-6 py-2 bg-red-600 hover:bg-red-700 text-white text-sm font-bold rounded-lg mb-8"
+                        >
+                            Delete Save
+                        </button>
+                    )}
+                    
+                    {highScore > 0 && (
+                        <p className="text-2xl text-yellow-400 mb-8 animate-pulse">High Score: {highScore.toLocaleString()}</p>
+                    )}
+                    
+                    <div className="mt-8 grid grid-cols-2 gap-6 text-left text-gray-300 text-sm max-h-96 overflow-y-auto">
+                        <div>
+                            <h2 className="text-xl font-bold mb-3 text-blue-400">🎮 NEW Features</h2>
+                            <ul className="list-disc list-inside space-y-1 text-xs">
+                                <li>Grid-based tower placement</li>
+                                <li>Zoom system (expand without screen push)</li>
+                                <li>Tower placement limits (expand to place more)</li>
+                                <li>Price increases for duplicate towers</li>
+                                <li>Upgrade caps on all towers</li>
+                                <li>Sell towers for 60% refund</li>
+                                <li>Save/Load system (auto + manual)</li>
+                                <li>Guidebook (Press G in-game)</li>
+                                <li>Random events (wave 15+)</li>
+                                <li>Gold Mine tower (passive income)</li>
+                                <li>Fortress tower (ultra tanky)</li>
+                                <li>4 difficulty modes</li>
+                                <li>Improved gold scaling</li>
+                                <li>Enemy abilities (Berserker, Necromancer, Titan)</li>
+                            </ul>
+                        </div>
+                        
+                        <div>
+                            <h2 className="text-xl font-bold mb-3 text-purple-400">📖 Quick Guide</h2>
+                            <ul className="list-disc list-inside space-y-1 text-xs">
+                                <li>Click grid cells to place towers</li>
+                                <li>Placement mode stays active after placing</li>
+                                <li>ESC to cancel placement</li>
+                                <li>G to open guidebook</li>
+                                <li>Power-ups drop from enemies (auto-pickup)</li>
+                                <li>Expand radius to place more of same tower</li>
+                                <li>Each tower copy costs more gold</li>
+                                <li>Use Gold Mine for steady income</li>
+                                <li>Game auto-saves every 3 minutes</li>
+                                <li>Manual save in pause menu</li>
+                            </ul>
+                        </div>
+                    </div>
+                    
+                    <div className="mt-8 text-gray-500 text-xs">
+                        Created by <span className="text-yellow-400 font-bold">Anousith</span> • Enhanced Edition
+                    </div>
+                </div>
+            </div>
+        );
+    };
+    
+    const renderGameOver = () => (
+        <div className="fixed inset-0 flex items-center justify-center bg-black bg-opacity-90 z-50">
+            <div className="text-center bg-gray-800 p-12 rounded-2xl shadow-2xl border-4 border-red-500 max-w-2xl">
+                <h1 className="text-7xl font-bold text-red-500 mb-8 animate-pulse">GAME OVER</h1>
+                <div className="text-xl text-white space-y-3 mb-8">
+                    <p>Score: <span className="text-yellow-400 font-bold">{score.toLocaleString()}</span></p>
+                    <p>Difficulty: <span className="text-purple-400">{GAME_CONFIG.difficulties[difficulty].name}</span></p>
+                    <p>Waves: <span className="text-blue-400">{stats.wavesCompleted}</span></p>
+                    <p>Kills: <span className="text-green-400">{stats.enemiesKilled}</span></p>
+                    <p>Towers Placed: <span className="text-purple-400">{stats.towersPlaced}</span></p>
+                    <p>Towers Upgraded: <span className="text-orange-400">{stats.towersUpgraded}</span></p>
+                    <p>Gold Earned: <span className="text-yellow-400">{stats.goldEarned}</span></p>
+                    <p>Gold Spent: <span className="text-red-400">{stats.goldSpent}</span></p>
+                    <p>Accuracy: <span className="text-cyan-400">{stats.accuracy}%</span></p>
+                    {score > highScore && (
+                        <p className="text-4xl text-yellow-400 animate-bounce mt-4">🏆 NEW HIGH SCORE! 🏆</p>
+                    )}
+                </div>
+                <button
+                    onClick={() => {
+                        deleteSave();
+                        setGameState('menu');
+                    }}
+                    className="px-10 py-4 bg-blue-500 hover:bg-blue-600 text-white text-2xl font-bold rounded-xl transform hover:scale-105 transition-all"
+                >
+                    MAIN MENU
+                </button>
+                <div className="mt-6 text-gray-400 text-sm">
+                    by <span className="text-yellow-400">Anousith</span>
+                </div>
+            </div>
+        </div>
+    );
+    
+    const renderPaused = () => (
+        <div className="fixed inset-0 flex items-center justify-center bg-black bg-opacity-80 z-50">
+            <div className="text-center bg-gray-800 p-12 rounded-2xl shadow-2xl">
+                <h1 className="text-6xl font-bold text-yellow-400 mb-8">⏸ PAUSED</h1>
+                <div className="space-y-4">
+                    <button
+                        onClick={() => setGameState('playing')}
+                        className="block w-full px-10 py-4 bg-green-500 hover:bg-green-600 text-white text-2xl font-bold rounded-xl"
+                    >
+                        RESUME
+                    </button>
+                    <button
+                        onClick={() => {
+                            saveGameState();
+                        }}
+                        className="block w-full px-10 py-4 bg-blue-500 hover:bg-blue-600 text-white text-2xl font-bold rounded-xl"
+                    >
+                        💾 SAVE GAME
+                    </button>
+                    <button
+                        onClick={() => {
+                            const enabled = soundSystemRef.current.toggle();
+                            setSoundEnabled(enabled);
+                        }}
+                        className="block w-full px-10 py-4 bg-purple-500 hover:bg-purple-600 text-white text-2xl font-bold rounded-xl"
+                    >
+                        {soundEnabled ? '🔊 SOUND ON' : '🔇 SOUND OFF'}
+                    </button>
+                    <button
+                        onClick={() => {
+                            if (confirm('Exit to main menu? (Progress will be saved)')) {
+                                saveGameState();
+                                setGameState('menu');
+                            }
+                        }}
+                        className="block w-full px-10 py-4 bg-red-500 hover:bg-red-600 text-white text-2xl font-bold rounded-xl"
+                    >
+                        EXIT TO MENU
+                    </button>
+                </div>
+            </div>
+        </div>
+    );
+    
+    const renderGuidebook = () => {
+        const searchLower = guidebookSearch.toLowerCase();
+        
+        const filteredTowers = Object.entries(GUIDEBOOK_DATA.towers).filter(([key, data]) =>
+            data.name.toLowerCase().includes(searchLower) || 
+            data.description.toLowerCase().includes(searchLower)
+        );
+        
+        const filteredEnemies = Object.entries(GUIDEBOOK_DATA.enemies).filter(([key, data]) =>
+            data.name.toLowerCase().includes(searchLower) || 
+            (data.description && data.description.toLowerCase().includes(searchLower))
+        );
+        
+        const filteredPowerups = Object.entries(GUIDEBOOK_DATA.powerups).filter(([key, data]) =>
+            data.name.toLowerCase().includes(searchLower) || 
+            data.description.toLowerCase().includes(searchLower)
+        );
+        
+        const filteredMechanics = Object.entries(GUIDEBOOK_DATA.mechanics).filter(([key, data]) =>
+            key.toLowerCase().includes(searchLower) || 
+            data.description.toLowerCase().includes(searchLower)
+        );
+        
+        return (
+            <div className="fixed inset-0 flex items-center justify-center bg-black bg-opacity-90 z-50 p-4">
+                <div className="guidebook-search w-full max-w-6xl max-h-[90vh] overflow-auto rounded-xl p-6">
+                    <div className="flex justify-between items-center mb-6">
+                        <h1 className="text-4xl font-bold text-yellow-400">📖 Guidebook</h1>
+                        <button
+                            onClick={() => setShowGuidebook(false)}
+                            className="px-6 py-3 bg-red-600 hover:bg-red-700 text-white font-bold rounded-lg"
+                        >
+                            Close (G)
+                        </button>
+                    </div>
+                    
+                    <input
+                        type="text"
+                        value={guidebookSearch}
+                        onChange={(e) => setGuidebookSearch(e.target.value)}
+                        placeholder="Search for towers, enemies, mechanics..."
+                        className="w-full px-4 py-3 bg-gray-800 text-white rounded-lg mb-6 text-lg"
+                    />
+                    
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                        {/* Towers */}
+                        {filteredTowers.length > 0 && (
+                            <div>
+                                <h2 className="text-2xl font-bold text-blue-400 mb-4">🗼 Towers</h2>
+                                <div className="space-y-3">
+                                    {filteredTowers.map(([key, data]) => (
+                                        <div key={key} className="stat-card p-4 rounded-lg">
+                                            <h3 className="text-lg font-bold" style={{ color: data.color }}>
+                                                {data.name}
+                                            </h3>
+                                            <p className="text-sm text-gray-300 mt-1">{data.description}</p>
+                                            <div className="text-xs text-gray-400 mt-2 grid grid-cols-2 gap-1">
+                                                <span>Cost: {data.baseCost}g (+{data.costIncrease}g each)</span>
+                                                {data.baseDamage > 0 && <span>Damage: {data.baseDamage}</span>}
+                                                {data.baseRange > 0 && <span>Range: {data.baseRange}</span>}
+                                                {data.goldPerSecond && <span>Income: {data.goldPerSecond}g/s</span>}
+                                            </div>
+                                        </div>
+                                    ))}
+                                </div>
+                            </div>
+                        )}
+                        
+                        {/* Enemies */}
+                        {filteredEnemies.length > 0 && (
+                            <div>
+                                <h2 className="text-2xl font-bold text-red-400 mb-4">👾 Enemies</h2>
+                                <div className="space-y-3">
+                                    {filteredEnemies.map(([key, data]) => (
+                                        <div key={key} className="stat-card p-4 rounded-lg">
+                                            <h3 className="text-lg font-bold" style={{ color: data.color }}>
+                                                {data.name}
+                                            </h3>
+                                            <p className="text-sm text-gray-300 mt-1">{data.description}</p>
+                                            {data.ability && (
+                                                <p className="text-xs text-yellow-400 mt-1">⚡ {data.ability}</p>
+                                            )}
+                                            <div className="text-xs text-gray-400 mt-2">
+                                                Damage: {data.damage} | Speed: {data.speed}x | HP: {data.health}x
+                                            </div>
+                                        </div>
+                                    ))}
+                                </div>
+                            </div>
+                        )}
+                        
+                        {/* Power-ups */}
+                        {filteredPowerups.length > 0 && (
+                            <div>
+                                <h2 className="text-2xl font-bold text-purple-400 mb-4">⭐ Power-ups</h2>
+                                <div className="space-y-3">
+                                    {filteredPowerups.map(([key, data]) => (
+                                        <div key={key} className="stat-card p-4 rounded-lg">
+                                            <h3 className="text-lg font-bold" style={{ color: data.color }}>
+                                                {data.icon} {data.name}
+                                            </h3>
+                                            <p className="text-sm text-gray-300 mt-1">{data.description}</p>
+                                        </div>
+                                    ))}
+                                </div>
+                            </div>
+                        )}
+                        
+                        {/* Mechanics */}
+                        {filteredMechanics.length > 0 && (
+                            <div>
+                                <h2 className="text-2xl font-bold text-green-400 mb-4">⚙️ Game Mechanics</h2>
+                                <div className="space-y-3">
+                                    {filteredMechanics.map(([key, data]) => (
+                                        <div key={key} className="stat-card p-4 rounded-lg">
+                                            <h3 className="text-lg font-bold text-yellow-400">{key}</h3>
+                                            <p className="text-sm text-gray-300 mt-1">{data.description}</p>
+                                        </div>
+                                    ))}
+                                </div>
+                            </div>
+                        )}
+                    </div>
+                    
+                    {filteredTowers.length === 0 && filteredEnemies.length === 0 && 
+                     filteredPowerups.length === 0 && filteredMechanics.length === 0 && (
+                        <div className="text-center text-gray-400 text-xl mt-12">
+                            No results found for "{guidebookSearch}"
+                        </div>
+                    )}
+                </div>
+            </div>
+        );
+    };
+    
+    const selectedTower = gameStateRef.current.selectedTower;
+    
+    return (
+        <div className="w-full min-h-screen bg-gradient-to-b from-gray-900 to-black flex flex-col items-center justify-center p-4">
+            {gameState === 'menu' && renderMenu()}
+            {gameState === 'gameOver' && renderGameOver()}
+            {gameState === 'paused' && renderPaused()}
+            {showGuidebook && renderGuidebook()}
+            
+            {/* Notification */}
+            {notification && (
+                <div 
+                    className="fixed top-20 right-4 px-6 py-4 rounded-xl shadow-2xl text-white font-bold text-xl event-notification z-50"
+                    style={{ backgroundColor: notification.color }}
+                >
+                    {notification.message}
+                </div>
+            )}
+            
+            {/* Random Event Display */}
+            {currentEvent && gameState === 'playing' && (
+                <div 
+                    className="fixed top-4 left-1/2 transform -translate-x-1/2 px-8 py-4 rounded-xl shadow-2xl text-white font-bold text-2xl pulse-gold z-40"
+                    style={{ backgroundColor: GAME_CONFIG.randomEvents.types[currentEvent].color }}
+                >
+                    🎲 {GAME_CONFIG.randomEvents.types[currentEvent].name}
+                </div>
+            )}
+            
+            {(gameState === 'playing' || gameState === 'paused') && (
+                <>
+                    <canvas
+                        ref={canvasRef}
+                        width={1000}
+                        height={1000}
+                        onClick={handleCanvasClick}
+                        className="border-4 border-gray-700 rounded-lg shadow-2xl cursor-crosshair mb-4"
+                    />
+                    
+                    <div className="w-full max-w-7xl">
+                        {/* Wave Control */}
+                        {waveReady && !gameStateRef.current.waveInProgress && (
+                            <div className="flex gap-3 justify-center mb-4">
+                                <button
+                                    onClick={() => startWave(false)}
+                                    className="px-8 py-4 bg-gradient-to-r from-green-500 to-green-600 hover:from-green-600 hover:to-green-700 text-white text-2xl font-bold rounded-xl shadow-lg transform hover:scale-105 transition-all animate-pulse"
+                                >
+                                    🚀 START WAVE {wave + 1}
+                                </button>
+                                <button
+                                    onClick={() => startWave(true)}
+                                    className="px-8 py-4 bg-gradient-to-r from-purple-500 to-purple-600 hover:from-purple-600 hover:to-purple-700 text-white text-2xl font-bold rounded-xl shadow-lg transform hover:scale-105 transition-all"
+                                >
+                                    ⚡ DOUBLE WAVE (2x Reward!)
+                                </button>
+                            </div>
+                        )}
+                        
+                        <div className="flex justify-between items-center bg-gray-800 bg-opacity-90 p-4 rounded-lg mb-3 shadow-xl">
+                            <div className="flex gap-6">
+                                <div className="text-center">
+                                    <div className="text-xs text-gray-400">Score</div>
+                                    <div className="text-yellow-400 text-xl font-bold">{score.toLocaleString()}</div>
+                                </div>
+                                <div className="text-center">
+                                    <div className="text-xs text-gray-400">Gold</div>
+                                    <div className="text-yellow-400 text-xl font-bold">{Math.floor(gold)}</div>
+                                </div>
+                                <div className="text-center">
+                                    <div className="text-xs text-gray-400">Wave</div>
+                                    <div className="text-blue-400 text-xl font-bold">{wave}</div>
+                                </div>
+                                <div className="text-center">
+                                    <div className="text-xs text-gray-400">Enemies</div>
+                                    <div className="text-red-400 text-xl font-bold">{enemiesRemaining}</div>
+                                </div>
+                                <div className="text-center">
+                                    <div className="text-xs text-gray-400">Kills</div>
+                                    <div className="text-green-400 text-xl font-bold">{stats.enemiesKilled}</div>
+                                </div>
+                                <div className="text-center">
+                                    <div className="text-xs text-gray-400">Difficulty</div>
+                                    <div className="text-purple-400 text-sm font-bold">{GAME_CONFIG.difficulties[difficulty].name}</div>
+                                </div>
+                            </div>
+                            <div className="flex gap-2">
+                                <button
+                                    onClick={() => setShowGuidebook(true)}
+                                    className="px-3 py-2 bg-green-600 hover:bg-green-700 text-white font-bold rounded"
+                                    title="Guidebook (G)"
+                                >
+                                    📖
+                                </button>
+                                <button
+                                    onClick={() => {
+                                        const enabled = soundSystemRef.current.toggle();
+                                        setSoundEnabled(enabled);
+                                    }}
+                                    className="px-3 py-2 bg-purple-600 hover:bg-purple-700 text-white font-bold rounded"
+                                >
+                                    {soundEnabled ? '🔊' : '🔇'}
+                                </button>
+                                <button
+                                    onClick={() => setGameState('paused')}
+                                    className="px-4 py-2 bg-yellow-500 hover:bg-yellow-600 text-gray-900 font-bold rounded"
+                                >
+                                    PAUSE
+                                </button>
+                            </div>
+                        </div>
+                        
+                        {activeEffects.length > 0 && (
+                            <div className="flex gap-2 mb-3 flex-wrap">
+                                {activeEffects.map((effect, idx) => (
+                                    <div key={idx} className="bg-purple-600 bg-opacity-90 px-4 py-2 rounded-lg text-white text-sm font-bold">
+                                        ✨ {effect.name} ({Math.ceil((effect.endTime - Date.now()) / 1000)}s)
+                                    </div>
+                                ))}
+                            </div>
+                        )}
+                        
+                        <div className="grid grid-cols-4 gap-3">
+                            {/* Abilities */}
+                            <div className="bg-gray-800 bg-opacity-90 p-4 rounded-lg shadow-xl">
+                                <h3 className="text-lg font-bold text-yellow-400 mb-3">⚡ Abilities</h3>
+                                <div className="space-y-2">
+                                    {Object.entries(GAME_CONFIG.abilities).map(([name, config]) => {
+                                        const ability = gameStateRef.current.abilities[name];
+                                        const cooldownRemaining = Math.max(0, config.cooldown - (Date.now() - ability.lastUsed));
+                                        const isReady = ability.ready && gold >= config.cost;
+                                        
+                                        return (
+                                            <button
+                                                key={name}
+                                                onClick={() => useAbility(name)}
+                                                disabled={!isReady}
+                                                className={`w-full p-3 rounded-lg font-bold text-sm ${
+                                                    isReady 
+                                                        ? 'bg-purple-600 hover:bg-purple-700 text-white' 
+                                                        : 'bg-gray-700 text-gray-500 cursor-not-allowed'
+                                                }`}
+                                            >
+                                                <div className="flex justify-between">
+                                                    <span className="capitalize">{name}</span>
+                                                    <span className="text-xs">{config.cost}g</span>
+                                                </div>
+                                                {!ability.ready && (
+                                                    <div className="text-xs mt-1">{Math.ceil(cooldownRemaining / 1000)}s</div>
+                                                )}
+                                            </button>
+                                        );
+                                    })}
+                                </div>
+                            </div>
+                            
+                            {/* Place Towers */}
+                            <div className="bg-gray-800 bg-opacity-90 p-4 rounded-lg shadow-xl">
+                                <h3 className="text-lg font-bold text-blue-400 mb-3">🗼 Place Towers</h3>
+                                <div className="grid grid-cols-2 gap-2 max-h-96 overflow-y-auto">
+                                    {Object.entries(GAME_CONFIG.towerTypes).map(([type, data]) => {
+                                        const cost = getTowerCost(type);
+                                        const limit = getTowerPlacementLimit(type);
+                                        const placed = towerPlacementCounts[type] || 0;
+                                        const canAfford = gold >= cost;
+                                        const canPlace = placed < limit;
+                                        
+                                        return (
+                                            <button
+                                                key={type}
+                                                onClick={() => setPlacementMode(type)}
+                                                disabled={!canAfford || !canPlace}
+                                                className={`p-2 rounded-lg text-xs font-bold ${
+                                                    placementMode === type
+                                                        ? 'bg-green-600 text-white'
+                                                        : canAfford && canPlace
+                                                            ? 'bg-gray-700 hover:bg-gray-600 text-white'
+                                                            : 'bg-gray-900 text-gray-600 cursor-not-allowed'
+                                                }`}
+                                                style={{ borderLeft: `4px solid ${data.color}` }}
+                                                title={data.description}
+                                            >
+                                                <div>{data.name}</div>
+                                                <div className="text-yellow-400">{cost}g</div>
+                                                <div className="text-gray-400 text-xs">{placed}/{limit}</div>
+                                            </button>
+                                        );
+                                    })}
+                                </div>
+                                {placementMode && (
+                                    <div className="mt-2 text-xs text-green-400 text-center">
+                                        Click grid • ESC cancel
+                                    </div>
+                                )}
+                            </div>
+                            
+                            {/* Tower Upgrades */}
+                            <div className="bg-gray-800 bg-opacity-90 p-4 rounded-lg shadow-xl col-span-2">
+                                {selectedTower ? (
+                                    <>
+                                        <div className="flex justify-between items-center mb-2">
+                                            <h3 className="text-lg font-bold text-green-400">
+                                                {selectedTower.isCentral ? '⭐ Central Tower' : selectedTower.typeData.name}
+                                            </h3>
+                                            {!selectedTower.isCentral && (
+                                                <button
+                                                    onClick={() => sellTower(selectedTower)}
+                                                    className="px-3 py-1 bg-red-600 hover:bg-red-700 text-white text-xs font-bold rounded"
+                                                >
+                                                    Sell ({Math.floor(selectedTower.totalInvestment * GAME_CONFIG.economy.sellMultiplier)}g)
+                                                </button>
+                                            )}
+                                        </div>
+                                        <div className="text-xs text-gray-300 mb-3 grid grid-cols-3 gap-2">
+                                            <div>HP: {Math.floor(selectedTower.health)}/{selectedTower.maxHealth}</div>
+                                            {!selectedTower.isShield && !selectedTower.isSupport && !selectedTower.isGoldMine && (
+                                                <>
+                                                    <div>Dmg: {selectedTower.damage}</div>
+                                                    <div>Rate: {(1000 / selectedTower.fireRate).toFixed(1)}/s</div>
+                                                </>
+                                            )}
+                                            {!selectedTower.isGoldMine && <div>Range: {selectedTower.range.toFixed(1)}</div>}
+                                            {selectedTower.isCentral && (
+                                                <div>Radius: {selectedTower.playRadius}</div>
+                                            )}
+                                            {selectedTower.isGoldMine && (
+                                                <div className="col-span-2">Income: {selectedTower.goldPerSecond}g/s</div>
+                                            )}
+                                            <div className="col-span-3 text-gray-500">
+                                                Investment: {Math.floor(selectedTower.totalInvestment)}g
+                                            </div>
+                                        </div>
+                                        
+                                        <div className="grid grid-cols-3 gap-2">
+                                            {!selectedTower.isShield && !selectedTower.isSupport && !selectedTower.isGoldMine && (
+                                                <>
+                                                    <button 
+                                                        onClick={() => upgradeTower('damage')} 
+                                                        disabled={!selectedTower.canUpgrade('damage')}
+                                                        className={`px-2 py-2 rounded text-xs font-bold ${
+                                                            selectedTower.canUpgrade('damage')
+                                                                ? 'bg-red-600 hover:bg-red-700 text-white'
+                                                                : 'bg-gray-700 text-gray-500 cursor-not-allowed'
+                                                        }`}
+                                                    >
+                                                        +Dmg<br/>
+                                                        ({Math.floor(GAME_CONFIG.economy.upgradeBaseCost * Math.pow(1.5, selectedTower.damageLevel))}g)
+                                                        <br/>
+                                                        <span className="text-xs">L{selectedTower.damageLevel}</span>
+                                                    </button>
+                                                    <button 
+                                                        onClick={() => upgradeTower('fireRate')}
+                                                        disabled={!selectedTower.canUpgrade('fireRate')}
+                                                        className={`px-2 py-2 rounded text-xs font-bold ${
+                                                            selectedTower.canUpgrade('fireRate')
+                                                                ? 'bg-orange-600 hover:bg-orange-700 text-white'
+                                                                : 'bg-gray-700 text-gray-500 cursor-not-allowed'
+                                                        }`}
+                                                    >
+                                                        +Rate<br/>
+                                                        ({Math.floor(GAME_CONFIG.economy.upgradeBaseCost * Math.pow(1.5, selectedTower.fireRateLevel))}g)
+                                                        <br/>
+                                                        <span className="text-xs">L{selectedTower.fireRateLevel}</span>
+                                                    </button>
+                                                </>
+                                            )}
+                                            {!selectedTower.isGoldMine && (
+                                                <button 
+                                                    onClick={() => upgradeTower('range')}
+                                                    disabled={!selectedTower.canUpgrade('range')}
+                                                    className={`px-2 py-2 rounded text-xs font-bold ${
+                                                        selectedTower.canUpgrade('range')
+                                                            ? 'bg-blue-600 hover:bg-blue-700 text-white'
+                                                            : 'bg-gray-700 text-gray-500 cursor-not-allowed'
+                                                    }`}
+                                                >
+                                                    +Range<br/>
+                                                    ({Math.floor(GAME_CONFIG.economy.upgradeBaseCost * Math.pow(1.5, selectedTower.rangeLevel))}g)
+                                                    <br/>
+                                                    <span className="text-xs">L{selectedTower.rangeLevel}</span>
+                                                </button>
+                                            )}
+                                            <button 
+                                                onClick={() => upgradeTower('health')}
+                                                disabled={!selectedTower.canUpgrade('health')}
+                                                className={`px-2 py-2 rounded text-xs font-bold ${
+                                                    selectedTower.canUpgrade('health')
+                                                        ? 'bg-green-600 hover:bg-green-700 text-white'
+                                                        : 'bg-gray-700 text-gray-500 cursor-not-allowed'
+                                                }`}
+                                            >
+                                                +HP<br/>
+                                                ({Math.floor(GAME_CONFIG.economy.upgradeBaseCost * Math.pow(1.5, selectedTower.healthLevel))}g)
+                                                <br/>
+                                                <span className="text-xs">L{selectedTower.healthLevel}</span>
+                                            </button>
+                                            
+                                            {selectedTower.isCentral && (
+                                                <button 
+                                                    onClick={() => upgradeTower('playRadius')}
+                                                    className="col-span-2 px-2 py-2 bg-purple-600 hover:bg-purple-700 text-white rounded text-xs font-bold"
+                                                >
+                                                    🌟 EXPAND BASE<br/>
+                                                    ({selectedTower.getRadiusUpgradeCost()}g)
+                                                    <br/>
+                                                    <span className="text-xs">L{selectedTower.radiusLevel}/{GAME_CONFIG.centralTower.maxRadiusUpgrades}</span>
+                                                </button>
+                                            )}
+                                        </div>
+                                    </>
+                                ) : (
+                                    <div className="text-gray-400 text-center text-sm mt-8">
+                                        Click a tower to view upgrades
+                                    </div>
+                                )}
+                            </div>
+                        </div>
+                        
+                        <div className="mt-3 text-gray-500 text-xs text-center">
+                            1-5: Abilities • P: Pause • G: Guidebook • ESC: Cancel • Click Grid: Place/Select
+                            <br/>
+                            <span className="text-yellow-400">by Anousith</span> • Enhanced Edition v2.0 • 4000+ Lines
+                        </div>
+                    </div>
+                </>
+            )}
+        </div>
+    );
+}
+
+// Render the game
+const root = ReactDOM.createRoot(document.getElementById('root'));
+root.render(<TowerDefenseGame />);
+    </script>
+</body>
+</html>
